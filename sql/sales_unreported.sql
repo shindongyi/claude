@@ -35,9 +35,17 @@
    ========================================================================== */
 -- DROP TABLE TT_SALE_BILL PURGE;
 CREATE TABLE TT_SALE_BILL AS
+WITH
+BOND AS (
+    SELECT '05' AS STOR_CD, '본점'   AS STOR_NM, '01022006' AS BOND_GRN_CD FROM DUAL
+--  UNION ALL
+--  SELECT '15' AS STOR_CD, 'T1-DF4' AS STOR_NM, '04021040' AS BOND_GRN_CD FROM DUAL UNION ALL   -- 인천 : 마이그 대상 아님 (전용 배치)
+--  SELECT '17' AS STOR_CD, 'T2-DF4' AS STOR_NM, '04021041' AS BOND_GRN_CD FROM DUAL
+)
 SELECT /*+ FULL(A) PARALLEL(A 4) */
        A.COMP_CD
      , A.STOR_CD
+     , B.STOR_NM
      , A.SALE_DT
      , A.POS_NO
      , A.RCPT_NO
@@ -57,17 +65,18 @@ SELECT /*+ FULL(A) PARALLEL(A 4) */
      , A.OPEN_NM
      , A.SALE_CRS_CLS_CD
      , A.NET_SELL_DOLR_AMT
-     , '01022006' AS BOND_GRN_CD                                         -- 본점 보세구역
+     , B.BOND_GRN_CD
      , CASE WHEN A.DPAT_DT = '20261201' THEN 1                           -- 당일 출국
             WHEN A.DPAT_DT > '20261201' THEN 2                           -- 이후 출국
             ELSE 3 END AS PRIORITY                                       -- 지남·없음
   FROM SA0100M A
      , BO0101L BL
+     , BOND B
  WHERE A.COMP_CD          = BL.COMP_CD
    AND A.STOR_CD          = BL.STOR_CD
    AND A.BILL_NO          = BL.BILL_NO
    AND A.COMP_CD          = '01'
-   AND A.STOR_CD          = '05'
+   AND A.STOR_CD          = B.STOR_CD                                  -- 점 → 보세구역 (BOND 에 있는 점만)
    AND A.SALE_TYPE_CD     = '1'
    AND A.SALE_DT         <= '20261130'
    AND A.BILL_PROC_CLS_CD IN ('01', '02')                                -- 면장등록 / 면장확정
@@ -87,14 +96,15 @@ SELECT /*+ FULL(A) PARALLEL(A 4) */
 CREATE INDEX TT_SALE_BILL_IX1 ON TT_SALE_BILL (COMP_CD, STOR_CD, SALE_DT, POS_NO, RCPT_NO);
 
 -- 건수 확인 (우선순위 × 빌상태 × 상품위치)
-SELECT PRIORITY
+SELECT STOR_NM
+     , PRIORITY
      , BILL_PROC_CLS_CD
      , GOOS_LOC_CLS_CD
      , ISSU_CORN_CD
      , COUNT(*) AS BILL_CNT
   FROM TT_SALE_BILL
- GROUP BY PRIORITY, BILL_PROC_CLS_CD, GOOS_LOC_CLS_CD, ISSU_CORN_CD
- ORDER BY 1, 2, 3, 4;
+ GROUP BY STOR_NM, PRIORITY, BILL_PROC_CLS_CD, GOOS_LOC_CLS_CD, ISSU_CORN_CD
+ ORDER BY 1, 2, 3, 4, 5;
 
 
 /* ==========================================================================
@@ -374,6 +384,7 @@ SELECT
      , H.POS_NO
      , H.RCPT_NO
      , H.BILL_NO
+     , H.STOR_NM
      , H.BOND_GRN_CD AS WH_CODE
      , 'E' AS DECL_TYPE
      , H.SALE_DT || NVL(RPAD(H.SYSM_TM, 6, '0'), '000000') AS SALE_DATE
@@ -655,6 +666,7 @@ DECLARE
          , H.POS_NO
          , H.RCPT_NO
          , H.BILL_NO
+         , H.STOR_NM
          , H.BOND_GRN_CD AS WH_CODE
          , 'E' AS DECL_TYPE
          , H.SALE_DT || NVL(RPAD(H.SYSM_TM, 6, '0'), '000000') AS SALE_DATE
