@@ -8,24 +8,93 @@
    본점   : 매출·판매취소가 확정되지 않은 모든 교환권을 판매신고 마이그 대상으로
             빌상태   01 면장등록 / 02 면장확정
             상품위치 01 점포 / 02 통물 / 11 점미래보세 / 12 통물미래보세
-            BO0101L 조인해서 신고 확정 안 된 것만 (DONE_BILL 제외)
-            단, 인도장 다녀온 건은 판매 마이그 안 함 (VISIT_BILL 제외)
+            BO0101L 조인해서 신고 확정 안 된 것만
+            단, 인도장 다녀온 건은 판매 마이그 안 함
             당일 출국 건 우선순위 높음 : 당일(신고일) 출국 1 → 이후 출국 2 → 출국일 지남·없음 3
-   인천   : 마이그 아님. 전일 21시~당일 6시 매출을 배치로 돌리면 12/1 일자로 나가는지 확인
-            → 전용 배치 (이 파일 범위 밖)
+            상품 + GWP 모두 포함
+   인천   : 마이그 아님. 전일 21시~당일 6시 매출을 배치로 돌리면 12/1 일자로 나가는지 확인 → 전용 배치
 
-   신고번호 : FN_MA_AUTO_NO( 회사코드, 'MA76'(판매신고)
-                           , 세관(MA041 속성1) || 과(MA041 속성2) || 보세구역 || YY || 'C'
-                           , 등록자ID )
-              커서 1개로 교환권 × 품목을 한 번에 조회
-              → 교환권이 바뀌는 행 : 채번 1번 + Header 1건 / 모든 행 : Detail
+   [구조 — 통물(step2) 최종 쿼리와 같은 형태]
+   0) 대상 교환권 TT_SALE_BILL 먼저 만들기 (SA0100M FULL 1번 + 제외조건 여기서 다 처리)
+   1) TEMP DDL (TMP_SALES_H / TMP_SALES_D)
+   2) 조회 쿼리 : TT_SALE_BILL × (SA0103D 상품 / SA0109D GWP) → 마스터 조인 → Header+Detail 컬럼 한 줄
+   3) PL/SQL   : 2) 쿼리를 커서로 → 교환권 바뀔 때 채번(FN_MA_AUTO_NO 'MA76') + Header, 모든 행 Detail
+   4) 검증
+   5) 본테이블 적재
+
+   신고번호 : FN_MA_AUTO_NO( 회사코드, 'MA76', 세관||과||보세구역||YY||'C', 등록자ID )
               ※ 함수가 내부에서 COMMIT → DRY RUN 이 완전한 ROLLBACK 이 안 됨 (개발기에서 테스트)
-
-   순서   : 1) TEMP DDL
-            2) PL/SQL 적재 + 채번
-            4) 검증
-            5) 본테이블 적재
    ========================================================================== */
+
+
+/* ==========================================================================
+   0) 대상 교환권 TT_SALE_BILL
+      - 날짜는 리터럴 (CTAS 에 바인드변수 X)  기준일 20261130 / 신고일 20261201
+      - BO0101L (빌 1건 1행, PK COMP_CD+STOR_CD+BILL_NO) 조인
+        신고확정 = DELV_EDI_RPT_YN, 인도장 다녀옴 = BCA_RCEP_DT ※ 기준 컬럼 고객 확인
+   ========================================================================== */
+-- DROP TABLE TT_SALE_BILL PURGE;
+CREATE TABLE TT_SALE_BILL AS
+SELECT /*+ FULL(A) PARALLEL(A 4) */
+       A.COMP_CD
+     , A.STOR_CD
+     , A.SALE_DT
+     , A.POS_NO
+     , A.RCPT_NO
+     , A.BILL_NO
+     , A.BILL_PROC_CLS_CD
+     , A.GOOS_LOC_CLS_CD
+     , A.STOC_CORN_CD
+     , BL.ISSU_CORN_CD                                                   -- 출고코너
+     , BL.BCA_RCEP_DT                                                    -- 인도장접수일자 (검토용)
+     , BL.DELV_EDI_RPT_YN                                                -- 인도EDI신고여부 (검토용)
+     , A.SYSM_TM
+     , A.NATI_CD
+     , A.CUST_NM
+     , A.PSPT_NO
+     , A.BIRT_DT
+     , A.DPAT_DT
+     , A.OPEN_NM
+     , A.SALE_CRS_CLS_CD
+     , A.NET_SELL_DOLR_AMT
+     , '01022006' AS BOND_GRN_CD                                         -- 본점 보세구역
+     , CASE WHEN A.DPAT_DT = '20261201' THEN 1                           -- 당일 출국
+            WHEN A.DPAT_DT > '20261201' THEN 2                           -- 이후 출국
+            ELSE 3 END AS PRIORITY                                       -- 지남·없음
+  FROM SA0100M A
+     , BO0101L BL
+ WHERE A.COMP_CD          = BL.COMP_CD
+   AND A.STOR_CD          = BL.STOR_CD
+   AND A.BILL_NO          = BL.BILL_NO
+   AND A.COMP_CD          = '01'
+   AND A.STOR_CD          = '05'
+   AND A.SALE_TYPE_CD     = '1'
+   AND A.SALE_DT         <= '20261130'
+   AND A.BILL_PROC_CLS_CD IN ('01', '02')                                -- 면장등록 / 면장확정
+   AND A.GOOS_LOC_CLS_CD  IN ('01', '02', '11', '12')                    -- 점포 / 통물 / 점미래보세 / 통물미래보세
+   AND NVL(BL.DELV_EDI_RPT_YN, 'N') = 'N'                                -- 신고 확정 안 된 것 ※ 기준 컬럼 확인
+   AND BL.BCA_RCEP_DT IS NULL                                            -- 인도장 안 다녀온 것 (인도장 접수 이력 없음)
+   AND NVL(BL.PUR_CNCL_YN, 'N') = 'N'                                    -- 구매취소 아닌 것
+   -- 판매취소 아닌 것
+   AND NOT EXISTS (SELECT 1
+                     FROM SA0100M E
+                    WHERE E.COMP_CD       = A.COMP_CD
+                      AND E.STOR_CD       = A.STOR_CD
+                      AND E.BILL_NO       = A.BILL_NO
+                      AND E.SALE_TYPE_CD != A.SALE_TYPE_CD
+                      AND E.SALE_DT      <= '20261130');
+
+CREATE INDEX TT_SALE_BILL_IX1 ON TT_SALE_BILL (COMP_CD, STOR_CD, SALE_DT, POS_NO, RCPT_NO);
+
+-- 건수 확인 (우선순위 × 빌상태 × 상품위치)
+SELECT PRIORITY
+     , BILL_PROC_CLS_CD
+     , GOOS_LOC_CLS_CD
+     , ISSU_CORN_CD
+     , COUNT(*) AS BILL_CNT
+  FROM TT_SALE_BILL
+ GROUP BY PRIORITY, BILL_PROC_CLS_CD, GOOS_LOC_CLS_CD, ISSU_CORN_CD
+ ORDER BY 1, 2, 3, 4;
 
 
 /* ==========================================================================
@@ -105,18 +174,284 @@ CREATE TABLE TMP_SALES_D
 );
 
 
+
+
 /* ==========================================================================
-   2) PL/SQL 적재 + 채번 — 커서 1개 (교환권 × 품목)
-   --------------------------------------------------------------------------
-   V_BASE_DT : 매출·취소·신고확정·인도장 이력 판정 기준 (11/30)
-   V_DECL_DT : Header 4번 신고일자 + 당일 출국 판정 (출국일 = 신고일 → 우선 1)
-   ※ BO0101L 컬럼명(DONE_BILL)과 인도장 판정(VISIT_BILL)은 실제 테이블 보고 맞출 것
+   2) 조회 쿼리 — 먼저 이것만 돌려서 결과 확인 (Header+Detail 한 줄 = 품목 1건)
+      ※ MATCH_BY = 'NO_MA9301C' 는 세관상품코드 미매핑 → 상품코드로 대체됨, 확인
+      ※ 상품은 MA0040C·MA0030C INNER, GWP 는 WM0310C INNER → 마스터 없는 라인 빠짐 (4-5 로 확인)
+   ========================================================================== */
+WITH
+TONG AS (
+    SELECT '960' AS CORN_CD, '04077090' AS SHED_CD FROM DUAL UNION ALL -- 제2 통합물류센터 외산
+    SELECT '961' AS CORN_CD, '04077090' AS SHED_CD FROM DUAL UNION ALL -- 제2 통합물류센터 국산
+    SELECT '964' AS CORN_CD, '04077137' AS SHED_CD FROM DUAL UNION ALL -- 은산 통합물류센터 외산
+    SELECT '965' AS CORN_CD, '04077137' AS SHED_CD FROM DUAL UNION ALL -- 은산 통합물류센터 국산
+    SELECT '968' AS CORN_CD, '04077137' AS SHED_CD FROM DUAL UNION ALL -- 은산 통합물류센터 올드 외산
+    SELECT '969' AS CORN_CD, '04077137' AS SHED_CD FROM DUAL           -- 은산 통합물류센터올드 국산
+)
+,
+-- 기준환율 (매출일별 마지막 고시)
+EXCH AS (
+    SELECT X.SALE_STD_DT
+         , MAX(X.TRD_STD_EXCH_RTE) KEEP (DENSE_RANK LAST ORDER BY X.EXCH_RTE_NOTI_DT) AS TRD_STD_EXCH_RTE
+      FROM MA0140I X
+     WHERE X.COMP_CD = '01'
+       AND X.CUR_CD  = 'USD'
+       AND X.SALE_STD_DT IN (SELECT DISTINCT SALE_DT FROM TT_SALE_BILL)
+     GROUP BY X.SALE_STD_DT
+)
+,
+-- ① 상품 라인 (판매취소 아닌 라인)
+G_LINE AS (
+    SELECT A.COMP_CD
+         , A.STOR_CD
+         , A.BILL_NO
+         , C.SEQ
+         , C.GOOS_CD
+         , C.AGIG_CD
+         , C.GOOS_QTY AS QTY
+         , C.NET_SELL_DOLR_AMT
+         , C.NET_SELL_WON_AMT
+         , C.SALE_DOLR_UCST
+         , C.SALE_WON_UCST
+         , C.DC_EVT_CD_1
+      FROM TT_SALE_BILL A
+         , SA0103D C
+     WHERE A.COMP_CD = C.COMP_CD
+       AND A.STOR_CD = C.STOR_CD
+       AND A.SALE_DT = C.SALE_DT
+       AND A.POS_NO  = C.POS_NO
+       AND A.RCPT_NO = C.RCPT_NO
+       AND NVL(C.SALE_CNCL_YN, 'N') = 'N'
+)
+,
+-- ② GWP 라인
+W_LINE AS (
+    SELECT A.COMP_CD
+         , A.STOR_CD
+         , A.BILL_NO
+         , G.SEQ
+         , G.GOOS_CD
+         , G.PMNT_QTY AS QTY
+      FROM TT_SALE_BILL A
+         , SA0109D G
+     WHERE A.COMP_CD = G.COMP_CD
+       AND A.STOR_CD = G.STOR_CD
+       AND A.SALE_DT = G.SALE_DT
+       AND A.POS_NO  = G.POS_NO
+       AND A.RCPT_NO = G.RCPT_NO
+)
+,
+-- ③ 상품 환급코드 먼저 판정
+CODED AS (
+    SELECT C.*
+         , CASE WHEN SUBSTR(C.AGIG_CD, 6, 1) = '1' THEN 'W'
+                WHEN G.GOOS_TYPE_CD = '1' THEN 'T'
+                ELSE 'D' END AS CSTM_GOODS_TYPE_CD
+      FROM G_LINE C
+      JOIN MA0040C G
+        ON G.COMP_CD = '01'
+       AND G.GOOS_CD = C.GOOS_CD
+)
+,
+-- ④ 세관상품코드 (MA9301C) — 판매 라인은 빠지면 안 되므로 LEFT
+CODED2 AS (
+    SELECT T.*
+         , NVL(R.CSTM_GOOS_CD, T.GOOS_CD) AS NEW_CSTM_GOOS_CD
+         , CASE WHEN R.CSTM_GOOS_CD IS NOT NULL THEN 'MA9301C'
+                ELSE 'NO_MA9301C' END AS MATCH_BY
+      FROM CODED T
+      LEFT JOIN MA9301C R
+        ON R.COMP_CD            = '01'
+       AND R.USE_YN             = 'Y'
+       AND R.EDI_RPT_YN         = 'Y'
+       AND R.GOOS_CD            = T.GOOS_CD
+       AND R.CSTM_GOODS_TYPE_CD = T.CSTM_GOODS_TYPE_CD
+)
+,
+-- ⑤ Detail 항목 : 상품 + GWP
+DTL AS (
+    -- 상품
+    SELECT 'G' AS GBN
+         , A.COMP_CD
+         , A.STOR_CD
+         , A.BILL_NO
+         , A.SEQ
+         , A.GOOS_CD
+         , A.MATCH_BY
+         , A.CSTM_GOODS_TYPE_CD AS ITEM_TYPE
+         , M.HS_CD AS HS_CODE
+         , A.NEW_CSTM_GOOS_CD AS ITEM_CODE
+         , B.BRAN_NM || ' ' || M.REF_NO || ' ' || M.GOOS_NM AS ITEM_NAME
+         , US_OWNER.FN_IF_CSTM_STDZ_CONT(A.GOOS_CD) AS ITEM_NORM
+         , A.QTY AS ITEM_QTY
+         , CASE WHEN NVL(A.QTY, 0) = 0 THEN 0
+                ELSE ROUND(A.NET_SELL_DOLR_AMT / A.QTY, 2) END AS ITEM_COST          -- 실판매 단가 USD
+         , ROUND(A.NET_SELL_DOLR_AMT, 2) AS ITEM_AMOUNT                              -- 실판매 금액 USD
+         , CASE WHEN M.GOOS_TYPE_CD = '1' THEN 'B' END AS MAKE_TYPE                  -- ※ 국산 C/D 구분 확인
+         , CASE WHEN A.DC_EVT_CD_1 IS NOT NULL THEN '2' ELSE '1' END AS EVENT_TYPE_CODE
+         , CASE WHEN NVL(A.QTY, 0) = 0 THEN 0
+                ELSE ROUND(A.NET_SELL_WON_AMT / A.QTY) END AS ITEM_COST_KRW
+         , A.SALE_DOLR_UCST AS NORM_UNIT_PRICE_USD                                   -- 정상 단가
+         , A.SALE_WON_UCST AS NORM_UNIT_PRICE_KRW
+         , CASE WHEN M.CSTM_GOOS_CTG_CD IN ('02', '05') AND M.GOOS_LGRP_CD <> '390' THEN V.GOOS_CAPA || ''   /* 고체형수 제외한 향수/주류 */
+                WHEN M.CSTM_GOOS_CTG_CD = '02' AND M.GOOS_LGRP_CD = '390' THEN V.GOOS_CAPA || ''            /* 고체 향수 */
+                WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD = '348' THEN V.GOOS_CAPA || ''            /* 담배류 액상 */
+                WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD <> '348' THEN V.GOOS_CAPA || ''           /* 액상담배를 제외한 나머지 담배 */
+                ELSE ''
+           END AS CAPACITY
+         , M.BRAN_CD AS BRAND_CODE
+         , B.BRAN_NM AS BRAND_NAME
+         , CASE WHEN M.CSTM_GOOS_CTG_CD IN ('02', '05') AND M.GOOS_LGRP_CD <> '390' THEN 'ML'
+                WHEN M.CSTM_GOOS_CTG_CD = '02' AND M.GOOS_LGRP_CD = '390' THEN 'GR'
+                WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD = '348' THEN 'ML'
+                WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD <> '348' THEN 'U'
+                ELSE ''
+           END AS UNIT_CODE
+         , '' AS GWP_PRODUCT_GRADE
+         , '' AS GWP_LINK_ITEM_CODE
+         , CASE WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD <> '348' THEN 'U'
+                ELSE 'EA' END AS QTY_UNIT_CODE                                       -- ※ step2 QTY_UNIT_VAL 값과 같게
+      FROM CODED2 A
+      JOIN MA0040C M
+        ON M.COMP_CD = '01'
+       AND M.GOOS_CD = A.GOOS_CD
+      JOIN MA0030C B
+        ON B.COMP_CD = M.COMP_CD
+       AND B.BRAN_CD = M.BRAN_CD
+      LEFT JOIN MA3118I V
+        ON V.COMP_CD = '01'
+       AND V.GOOS_CD = A.GOOS_CD
+    UNION ALL
+    -- GWP (물품구분 D, 금액 0)
+    SELECT 'W' AS GBN
+         , A.COMP_CD
+         , A.STOR_CD
+         , A.BILL_NO
+         , A.SEQ
+         , A.GOOS_CD
+         , 'GWP' AS MATCH_BY
+         , 'D' AS ITEM_TYPE
+         , WP.HS_CD AS HS_CODE
+         , A.GOOS_CD AS ITEM_CODE
+         , WP.CSTM_GOOS_NM AS ITEM_NAME
+         , WP.STDZ_CONT AS ITEM_NORM
+         , A.QTY AS ITEM_QTY
+         , 0 AS ITEM_COST
+         , 0 AS ITEM_AMOUNT
+         , '' AS MAKE_TYPE
+         , '1' AS EVENT_TYPE_CODE
+         , 0 AS ITEM_COST_KRW
+         , 0 AS NORM_UNIT_PRICE_USD
+         , 0 AS NORM_UNIT_PRICE_KRW
+         , WP.GOOS_CAPA || '' AS CAPACITY
+         , WM.BRAN_CD AS BRAND_CODE
+         , WB.BRAN_NM AS BRAND_NAME
+         , WP.SIZE_UNIT_CD AS UNIT_CODE
+         , WI.MNGE_LVL_CD AS GWP_PRODUCT_GRADE
+         , '' AS GWP_LINK_ITEM_CODE
+         , 'EA' AS QTY_UNIT_CODE
+      FROM W_LINE A
+      JOIN WM0310C WM
+        ON WM.COMP_CD = '01'
+       AND WM.GOOS_CD = A.GOOS_CD
+      LEFT JOIN MA0030C WB
+        ON WB.COMP_CD = WM.COMP_CD
+       AND WB.BRAN_CD = WM.BRAN_CD
+      LEFT JOIN WM0314C WP
+        ON WP.COMP_CD = '01'
+       AND WP.GOOS_CD = A.GOOS_CD
+      LEFT JOIN WM0310I WI
+        ON WI.COMP_CD = '01'
+       AND WI.GOOS_CD = A.GOOS_CD
+)
+SELECT
+       -- Header
+       H.COMP_CD
+     , H.STOR_CD
+     , H.SALE_DT
+     , H.POS_NO
+     , H.RCPT_NO
+     , H.BILL_NO
+     , H.BOND_GRN_CD AS WH_CODE
+     , 'E' AS DECL_TYPE
+     , H.SALE_DT || NVL(RPAD(H.SYSM_TM, 6, '0'), '000000') AS SALE_DATE
+     , 'E' AS DELIV_METHOD
+     , CASE WHEN H.NATI_CD = 'KOR' THEN '1' ELSE '2' END AS DOMESTIC_TYPE
+     , H.CUST_NM AS BUYER_NAME                                                       -- ※ 복호화 함수
+     , NA.COMM_PROP_CONT_1 AS NATIONALITY
+     , CASE WHEN H.PSPT_NO IS NOT NULL THEN '1' END AS PERSONAL_TYPE
+     , H.PSPT_NO AS PERSONAL_VALUE                                                   -- ※ 복호화 함수
+     , H.BIRT_DT
+     , H.DPAT_DT
+     , H.OPEN_NM
+     , ROUND(NVL(X.TRD_STD_EXCH_RTE, 0), 2) AS EXCHANGE_RATE
+     , CASE WHEN H.SALE_CRS_CLS_CD = 'OFF' THEN 'N' ELSE 'Y' END AS ELECTRONIC_COMMERCE_YN
+     , CASE WHEN H.GOOS_LOC_CLS_CD IN ('02', '12') THEN T.SHED_CD END AS CARRYOUT_LOC
+     , N.COMM_PROP_CONT_1 || N.COMM_PROP_CONT_2 || H.BOND_GRN_CD
+       || TO_CHAR(SYSDATE, 'YY') || 'C' AS NO_PREFIX
+     , H.PRIORITY
+     , H.BILL_PROC_CLS_CD
+     , H.GOOS_LOC_CLS_CD
+     , H.NATI_CD
+     , H.NET_SELL_DOLR_AMT
+       -- Detail
+     , D.GBN
+     , D.SEQ
+     , D.GOOS_CD
+     , D.MATCH_BY
+     , D.ITEM_TYPE
+     , D.HS_CODE
+     , D.ITEM_CODE
+     , D.ITEM_NAME
+     , D.ITEM_NORM
+     , D.ITEM_QTY
+     , D.ITEM_COST
+     , D.ITEM_AMOUNT
+     , D.MAKE_TYPE
+     , D.EVENT_TYPE_CODE
+     , D.ITEM_COST_KRW
+     , D.NORM_UNIT_PRICE_USD
+     , D.NORM_UNIT_PRICE_KRW
+     , D.CAPACITY
+     , D.BRAND_CODE
+     , D.BRAND_NAME
+     , D.UNIT_CODE
+     , D.GWP_PRODUCT_GRADE
+     , D.GWP_LINK_ITEM_CODE
+     , D.QTY_UNIT_CODE
+  FROM TT_SALE_BILL H
+  JOIN DTL D
+    ON D.COMP_CD = H.COMP_CD
+   AND D.STOR_CD = H.STOR_CD
+   AND D.BILL_NO = H.BILL_NO
+  LEFT JOIN MA0151D N
+    ON N.COMP_CD = '01'
+   AND N.WRK_MDUL_CD = 'MA'
+   AND N.COMM_CTG_CD = 'MA041'
+   AND N.COMM_CTG_DTL_CD = H.BOND_GRN_CD
+  LEFT JOIN MA0151D NA
+    ON NA.COMP_CD = '01'
+   AND NA.WRK_MDUL_CD = 'MA'
+   AND NA.COMM_CTG_CD = 'MA024'
+   AND NA.COMM_CTG_DTL_CD = H.NATI_CD
+  LEFT JOIN TONG T
+    ON T.CORN_CD = NVL(H.ISSU_CORN_CD, H.STOC_CORN_CD)                             -- 출고코너 우선, 없으면 재고코너
+  LEFT JOIN EXCH X
+    ON X.SALE_STD_DT = H.SALE_DT
+ ORDER BY H.PRIORITY, H.DPAT_DT, H.SALE_DT, H.BILL_NO, D.GBN, D.SEQ
+;
+
+
+/* ==========================================================================
+   3) PL/SQL 적재 + 채번 — 2) 조회 쿼리를 그대로 커서로
+      교환권이 바뀌는 행 : 채번 1번 + Header 1건 / 모든 행 : Detail (DOC_SEQ 1, 2, 3 …)
    ========================================================================== */
 DECLARE
     V_DRY_RUN     VARCHAR2(1)  := 'Y';            -- Y: 끝나고 ROLLBACK (채번분 제외) / N: 반영
     V_REGR_ID     VARCHAR2(10) := 'MIG';          -- 채번 등록자 (확인)
-    V_BASE_DT     VARCHAR2(8)  := '20261130';     -- 기준일
-    V_DECL_DT     VARCHAR2(8)  := '20261201';     -- 신고일자
+    V_DECL_DT     VARCHAR2(8)  := '20261201';     -- 신고일자 (Header 4번)
 
     V_DECL_NO     VARCHAR2(27);
     V_PREV_BILL   VARCHAR2(60);
@@ -128,257 +463,266 @@ DECLARE
 
     CURSOR C_SRC IS
     WITH
-    BOND AS (
-        SELECT '05' AS STOR_CD, '01022006' AS BOND_GRN_CD, 'E' AS DECL_TYPE, 'E' AS DELIV_METHOD FROM DUAL
-    ),
     TONG AS (
-        SELECT '961' AS CORN_CD, '04077090' AS SHED_CD FROM DUAL UNION ALL      -- 제2 통합물류센터
-        SELECT '965' AS CORN_CD, '04077137' AS SHED_CD FROM DUAL                -- 은산 통합물류센터
-    ),
+        SELECT '960' AS CORN_CD, '04077090' AS SHED_CD FROM DUAL UNION ALL -- 제2 통합물류센터 외산
+        SELECT '961' AS CORN_CD, '04077090' AS SHED_CD FROM DUAL UNION ALL -- 제2 통합물류센터 국산
+        SELECT '964' AS CORN_CD, '04077137' AS SHED_CD FROM DUAL UNION ALL -- 은산 통합물류센터 외산
+        SELECT '965' AS CORN_CD, '04077137' AS SHED_CD FROM DUAL UNION ALL -- 은산 통합물류센터 국산
+        SELECT '968' AS CORN_CD, '04077137' AS SHED_CD FROM DUAL UNION ALL -- 은산 통합물류센터 올드 외산
+        SELECT '969' AS CORN_CD, '04077137' AS SHED_CD FROM DUAL           -- 은산 통합물류센터올드 국산
+    )
+    ,
+    -- 기준환율 (매출일별 마지막 고시)
     EXCH AS (
         SELECT X.SALE_STD_DT
              , MAX(X.TRD_STD_EXCH_RTE) KEEP (DENSE_RANK LAST ORDER BY X.EXCH_RTE_NOTI_DT) AS TRD_STD_EXCH_RTE
           FROM MA0140I X
          WHERE X.COMP_CD = '01'
            AND X.CUR_CD  = 'USD'
-           AND X.SALE_STD_DT IS NOT NULL
+           AND X.SALE_STD_DT IN (SELECT DISTINCT SALE_DT FROM TT_SALE_BILL)
          GROUP BY X.SALE_STD_DT
-    ),
-    -- ★ 신규 : 판매신고 확정된 교환권 (BO0101L) → 제외
-    DONE_BILL AS (
-        SELECT DISTINCT
-               K.COMP_CD
-             , K.STOR_CD
-             , K.BILL_NO
-          FROM BO0101L K
-         WHERE K.COMP_CD = '01'
-           AND K.STOR_CD = '05'
-           AND K.FIX_YN  = 'Y'                                          -- ※ 신고확정 컬럼/값 확인
-    ),
-    -- ★ 신규 : 인도장 다녀온 교환권 (미인도 반입면장 06/76/86 확정통보 G1) → 제외
-    VISIT_BILL AS (
-        SELECT DISTINCT
-               BD.COMP_CD
-             , BD.STOR_CD
-             , BD.BILL_NO
-          FROM BO0110M BM
-             , BO0110D BD
-             , IFWM11M IM
-         WHERE BM.COMP_CD           = BD.COMP_CD
-           AND BM.STOR_CD           = BD.STOR_CD
-           AND BM.BOND_TRAN_MNGE_NO = BD.BOND_TRAN_MNGE_NO
-           AND BM.COMP_CD           = IM.COMP_CD
-           AND BM.EDI_RPT_NO        = IM.EDI_RPT_NO
-           AND IM.EDI_DOC_STAT_CD   = 'G1'
-           AND BM.PMIT_CLS_CD      IN ('06', '76', '86')                -- ※ 인도장 반출 면장까지 넣을지 확인
-           AND NVL(BM.DEL_YN, 'N')  = 'N'
-           AND BM.COMP_CD           = '01'
-           AND IM.EDI_RPT_DT       <= V_BASE_DT
-    ),
-    -- ① 대상 교환권
-    BILL AS (
-        SELECT A.*
-             , B.BOND_GRN_CD
-             , B.DECL_TYPE
-             , B.DELIV_METHOD
-             , CASE WHEN A.DPAT_DT = V_DECL_DT THEN 1
-                    WHEN A.DPAT_DT > V_DECL_DT THEN 2
-                    ELSE 3 END                 AS PRIORITY
-          FROM SA0100M A
-          JOIN BOND B
-            ON B.STOR_CD = A.STOR_CD
-         WHERE A.COMP_CD          = '01'
-           AND A.SALE_TYPE_CD     = '1'
-           AND A.SALE_DT         <= V_BASE_DT
-           AND A.BILL_PROC_CLS_CD IN ('01', '02')
-           AND A.GOOS_LOC_CLS_CD  IN ('01', '02', '11', '12')
-           AND NOT EXISTS (SELECT 1                                     -- 판매취소 아닌 것
-                             FROM SA0100M E
-                            WHERE E.COMP_CD       = A.COMP_CD
-                              AND E.STOR_CD       = A.STOR_CD
-                              AND E.BILL_NO       = A.BILL_NO
-                              AND E.SALE_TYPE_CD != A.SALE_TYPE_CD
-                              AND E.SALE_DT      <= V_BASE_DT)
-           AND NOT EXISTS (SELECT 1                                     -- ★ 신고 확정 안 된 것
-                             FROM DONE_BILL K
-                            WHERE K.COMP_CD = A.COMP_CD
-                              AND K.STOR_CD = A.STOR_CD
-                              AND K.BILL_NO = A.BILL_NO)
-           AND NOT EXISTS (SELECT 1                                     -- ★ 인도장 안 다녀온 것
-                             FROM VISIT_BILL V
-                            WHERE V.COMP_CD = A.COMP_CD
-                              AND V.STOR_CD = A.STOR_CD
-                              AND V.BILL_NO = A.BILL_NO)
-    ),
-    -- ② 품목 : 상품 + GWP
-    LINES AS (
-        SELECT 'G'                 AS KIND
-             , B.COMP_CD
-             , B.STOR_CD
-             , B.SALE_DT
-             , B.POS_NO
-             , B.RCPT_NO
+    )
+    ,
+    -- ① 상품 라인 (판매취소 아닌 라인)
+    G_LINE AS (
+        SELECT A.COMP_CD
+             , A.STOR_CD
+             , A.BILL_NO
              , C.SEQ
              , C.GOOS_CD
              , C.AGIG_CD
-             , C.GOOS_QTY          AS QTY
+             , C.GOOS_QTY AS QTY
              , C.NET_SELL_DOLR_AMT
              , C.NET_SELL_WON_AMT
              , C.SALE_DOLR_UCST
              , C.SALE_WON_UCST
              , C.DC_EVT_CD_1
-          FROM BILL B
-          JOIN SA0103D C
-            ON C.COMP_CD = B.COMP_CD
-           AND C.STOR_CD = B.STOR_CD
-           AND C.SALE_DT = B.SALE_DT
-           AND C.POS_NO  = B.POS_NO
-           AND C.RCPT_NO = B.RCPT_NO
-         WHERE NVL(C.SALE_CNCL_YN, 'N') = 'N'
-        UNION ALL
-        SELECT 'W'
-             , B.COMP_CD
-             , B.STOR_CD
-             , B.SALE_DT
-             , B.POS_NO
-             , B.RCPT_NO
+          FROM TT_SALE_BILL A
+             , SA0103D C
+         WHERE A.COMP_CD = C.COMP_CD
+           AND A.STOR_CD = C.STOR_CD
+           AND A.SALE_DT = C.SALE_DT
+           AND A.POS_NO  = C.POS_NO
+           AND A.RCPT_NO = C.RCPT_NO
+           AND NVL(C.SALE_CNCL_YN, 'N') = 'N'
+    )
+    ,
+    -- ② GWP 라인
+    W_LINE AS (
+        SELECT A.COMP_CD
+             , A.STOR_CD
+             , A.BILL_NO
              , G.SEQ
              , G.GOOS_CD
-             , NULL
-             , G.PMNT_QTY
-             , 0
-             , 0
-             , 0
-             , 0
-             , NULL
-          FROM BILL B
-          JOIN SA0109D G
-            ON G.COMP_CD = B.COMP_CD
-           AND G.STOR_CD = B.STOR_CD
-           AND G.SALE_DT = B.SALE_DT
-           AND G.POS_NO  = B.POS_NO
-           AND G.RCPT_NO = B.RCPT_NO
-    ),
-    -- ③ 물품구분 (환급코드) 먼저 계산 → MA9301C 조인에 사용
-    TYPED AS (
-        SELECT L.*
-             , CASE WHEN L.KIND = 'W'                  THEN 'D'
-                    WHEN SUBSTR(L.AGIG_CD, 6, 1) = '1' THEN 'W'
-                    WHEN M0.GOOS_TYPE_CD = '1'         THEN 'T'
-                    ELSE 'D' END                       AS ITEM_TYPE
-          FROM LINES L
-          LEFT JOIN MA0040C M0
-            ON L.KIND     = 'G'
-           AND M0.COMP_CD = '01'
-           AND M0.GOOS_CD = L.GOOS_CD
+             , G.PMNT_QTY AS QTY
+          FROM TT_SALE_BILL A
+             , SA0109D G
+         WHERE A.COMP_CD = G.COMP_CD
+           AND A.STOR_CD = G.STOR_CD
+           AND A.SALE_DT = G.SALE_DT
+           AND A.POS_NO  = G.POS_NO
+           AND A.RCPT_NO = G.RCPT_NO
+    )
+    ,
+    -- ③ 상품 환급코드 먼저 판정
+    CODED AS (
+        SELECT C.*
+             , CASE WHEN SUBSTR(C.AGIG_CD, 6, 1) = '1' THEN 'W'
+                    WHEN G.GOOS_TYPE_CD = '1' THEN 'T'
+                    ELSE 'D' END AS CSTM_GOODS_TYPE_CD
+          FROM G_LINE C
+          JOIN MA0040C G
+            ON G.COMP_CD = '01'
+           AND G.GOOS_CD = C.GOOS_CD
+    )
+    ,
+    -- ④ 세관상품코드 (MA9301C) — 판매 라인은 빠지면 안 되므로 LEFT
+    CODED2 AS (
+        SELECT T.*
+             , NVL(R.CSTM_GOOS_CD, T.GOOS_CD) AS NEW_CSTM_GOOS_CD
+             , CASE WHEN R.CSTM_GOOS_CD IS NOT NULL THEN 'MA9301C'
+                    ELSE 'NO_MA9301C' END AS MATCH_BY
+          FROM CODED T
+          LEFT JOIN MA9301C R
+            ON R.COMP_CD            = '01'
+           AND R.USE_YN             = 'Y'
+           AND R.EDI_RPT_YN         = 'Y'
+           AND R.GOOS_CD            = T.GOOS_CD
+           AND R.CSTM_GOODS_TYPE_CD = T.CSTM_GOODS_TYPE_CD
+    )
+    ,
+    -- ⑤ Detail 항목 : 상품 + GWP
+    DTL AS (
+        -- 상품
+        SELECT 'G' AS GBN
+             , A.COMP_CD
+             , A.STOR_CD
+             , A.BILL_NO
+             , A.SEQ
+             , A.GOOS_CD
+             , A.MATCH_BY
+             , A.CSTM_GOODS_TYPE_CD AS ITEM_TYPE
+             , M.HS_CD AS HS_CODE
+             , A.NEW_CSTM_GOOS_CD AS ITEM_CODE
+             , B.BRAN_NM || ' ' || M.REF_NO || ' ' || M.GOOS_NM AS ITEM_NAME
+             , US_OWNER.FN_IF_CSTM_STDZ_CONT(A.GOOS_CD) AS ITEM_NORM
+             , A.QTY AS ITEM_QTY
+             , CASE WHEN NVL(A.QTY, 0) = 0 THEN 0
+                    ELSE ROUND(A.NET_SELL_DOLR_AMT / A.QTY, 2) END AS ITEM_COST          -- 실판매 단가 USD
+             , ROUND(A.NET_SELL_DOLR_AMT, 2) AS ITEM_AMOUNT                              -- 실판매 금액 USD
+             , CASE WHEN M.GOOS_TYPE_CD = '1' THEN 'B' END AS MAKE_TYPE                  -- ※ 국산 C/D 구분 확인
+             , CASE WHEN A.DC_EVT_CD_1 IS NOT NULL THEN '2' ELSE '1' END AS EVENT_TYPE_CODE
+             , CASE WHEN NVL(A.QTY, 0) = 0 THEN 0
+                    ELSE ROUND(A.NET_SELL_WON_AMT / A.QTY) END AS ITEM_COST_KRW
+             , A.SALE_DOLR_UCST AS NORM_UNIT_PRICE_USD                                   -- 정상 단가
+             , A.SALE_WON_UCST AS NORM_UNIT_PRICE_KRW
+             , CASE WHEN M.CSTM_GOOS_CTG_CD IN ('02', '05') AND M.GOOS_LGRP_CD <> '390' THEN V.GOOS_CAPA || ''   /* 고체형수 제외한 향수/주류 */
+                    WHEN M.CSTM_GOOS_CTG_CD = '02' AND M.GOOS_LGRP_CD = '390' THEN V.GOOS_CAPA || ''            /* 고체 향수 */
+                    WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD = '348' THEN V.GOOS_CAPA || ''            /* 담배류 액상 */
+                    WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD <> '348' THEN V.GOOS_CAPA || ''           /* 액상담배를 제외한 나머지 담배 */
+                    ELSE ''
+               END AS CAPACITY
+             , M.BRAN_CD AS BRAND_CODE
+             , B.BRAN_NM AS BRAND_NAME
+             , CASE WHEN M.CSTM_GOOS_CTG_CD IN ('02', '05') AND M.GOOS_LGRP_CD <> '390' THEN 'ML'
+                    WHEN M.CSTM_GOOS_CTG_CD = '02' AND M.GOOS_LGRP_CD = '390' THEN 'GR'
+                    WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD = '348' THEN 'ML'
+                    WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD <> '348' THEN 'U'
+                    ELSE ''
+               END AS UNIT_CODE
+             , '' AS GWP_PRODUCT_GRADE
+             , '' AS GWP_LINK_ITEM_CODE
+             , CASE WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD <> '348' THEN 'U'
+                    ELSE 'EA' END AS QTY_UNIT_CODE                                       -- ※ step2 QTY_UNIT_VAL 값과 같게
+          FROM CODED2 A
+          JOIN MA0040C M
+            ON M.COMP_CD = '01'
+           AND M.GOOS_CD = A.GOOS_CD
+          JOIN MA0030C B
+            ON B.COMP_CD = M.COMP_CD
+           AND B.BRAN_CD = M.BRAN_CD
+          LEFT JOIN MA3118I V
+            ON V.COMP_CD = '01'
+           AND V.GOOS_CD = A.GOOS_CD
+        UNION ALL
+        -- GWP (물품구분 D, 금액 0)
+        SELECT 'W' AS GBN
+             , A.COMP_CD
+             , A.STOR_CD
+             , A.BILL_NO
+             , A.SEQ
+             , A.GOOS_CD
+             , 'GWP' AS MATCH_BY
+             , 'D' AS ITEM_TYPE
+             , WP.HS_CD AS HS_CODE
+             , A.GOOS_CD AS ITEM_CODE
+             , WP.CSTM_GOOS_NM AS ITEM_NAME
+             , WP.STDZ_CONT AS ITEM_NORM
+             , A.QTY AS ITEM_QTY
+             , 0 AS ITEM_COST
+             , 0 AS ITEM_AMOUNT
+             , '' AS MAKE_TYPE
+             , '1' AS EVENT_TYPE_CODE
+             , 0 AS ITEM_COST_KRW
+             , 0 AS NORM_UNIT_PRICE_USD
+             , 0 AS NORM_UNIT_PRICE_KRW
+             , WP.GOOS_CAPA || '' AS CAPACITY
+             , WM.BRAN_CD AS BRAND_CODE
+             , WB.BRAN_NM AS BRAND_NAME
+             , WP.SIZE_UNIT_CD AS UNIT_CODE
+             , WI.MNGE_LVL_CD AS GWP_PRODUCT_GRADE
+             , '' AS GWP_LINK_ITEM_CODE
+             , 'EA' AS QTY_UNIT_CODE
+          FROM W_LINE A
+          JOIN WM0310C WM
+            ON WM.COMP_CD = '01'
+           AND WM.GOOS_CD = A.GOOS_CD
+          LEFT JOIN MA0030C WB
+            ON WB.COMP_CD = WM.COMP_CD
+           AND WB.BRAN_CD = WM.BRAN_CD
+          LEFT JOIN WM0314C WP
+            ON WP.COMP_CD = '01'
+           AND WP.GOOS_CD = A.GOOS_CD
+          LEFT JOIN WM0310I WI
+            ON WI.COMP_CD = '01'
+           AND WI.GOOS_CD = A.GOOS_CD
     )
     SELECT
-           -- Header 용
-           B.COMP_CD
-         , B.STOR_CD
-         , B.SALE_DT
-         , B.POS_NO
-         , B.RCPT_NO
-         , B.BILL_NO
-         , B.BOND_GRN_CD                                                  AS WH_CODE
-         , B.DECL_TYPE
-         , B.SALE_DT || NVL(RPAD(B.SYSM_TM, 6, '0'), '000000')            AS SALE_DATE
-         , B.DELIV_METHOD
-         , CASE WHEN B.NATI_CD = 'KOR' THEN '1' ELSE '2' END              AS DOMESTIC_TYPE
-         , B.CUST_NM                                                      AS BUYER_NAME            -- ※ 복호화 함수
-         , NA.COMM_PROP_CONT_1                                            AS NATIONALITY
-         , CASE WHEN B.PSPT_NO IS NOT NULL THEN '1' END                   AS PERSONAL_TYPE
-         , B.PSPT_NO                                                      AS PERSONAL_VALUE        -- ※ 복호화 함수
-         , B.BIRT_DT
-         , B.DPAT_DT
-         , B.OPEN_NM
-         , ROUND(NVL(X.TRD_STD_EXCH_RTE, 0), 2)                           AS EXCHANGE_RATE
-         , CASE WHEN B.SALE_CRS_CLS_CD = 'OFF' THEN 'N' ELSE 'Y' END      AS ELECTRONIC_COMMERCE_YN
-         , CASE WHEN B.GOOS_LOC_CLS_CD IN ('02', '12') THEN T.SHED_CD END AS CARRYOUT_LOC
-         , N.COMM_PROP_CONT_1 || N.COMM_PROP_CONT_2 || B.BOND_GRN_CD
-           || TO_CHAR(SYSDATE, 'YY') || 'C'                               AS NO_PREFIX
-         , B.PRIORITY
-         , B.BILL_PROC_CLS_CD
-         , B.GOOS_LOC_CLS_CD
-         , B.NATI_CD
-         , B.NET_SELL_DOLR_AMT
-           -- Detail 용
-         , L.KIND
-         , L.GOOS_CD
-         , L.ITEM_TYPE
-         , NVL(RF.CSTM_GOOS_CD, L.GOOS_CD)                                           AS ITEM_CODE
-         , CASE L.KIND WHEN 'W' THEN WP.HS_CD ELSE M.HS_CD END                       AS HS_CODE
-         , CASE L.KIND WHEN 'W' THEN WP.CSTM_GOOS_NM
-                       ELSE BR.BRAN_NM || ' ' || M.REF_NO || ' ' || M.GOOS_NM END    AS ITEM_NAME
-         , CASE L.KIND WHEN 'W' THEN WP.STDZ_CONT ELSE M.STDZ_CONT END               AS ITEM_NORM
-         , L.QTY                                                                     AS ITEM_QTY
-         , CASE WHEN L.KIND = 'W' OR NVL(L.QTY, 0) = 0 THEN 0
-                ELSE ROUND(L.NET_SELL_DOLR_AMT / L.QTY, 2) END                       AS ITEM_COST
-         , CASE L.KIND WHEN 'W' THEN 0 ELSE ROUND(L.NET_SELL_DOLR_AMT, 2) END        AS ITEM_AMOUNT
-         , CASE WHEN L.KIND = 'G' AND M.GOOS_TYPE_CD = '1' THEN 'B' END              AS MAKE_TYPE
-         , CASE WHEN L.DC_EVT_CD_1 IS NOT NULL THEN '2' ELSE '1' END                 AS EVENT_TYPE_CODE
-         , CASE WHEN L.KIND = 'W' OR NVL(L.QTY, 0) = 0 THEN 0
-                ELSE ROUND(L.NET_SELL_WON_AMT / L.QTY) END                           AS ITEM_COST_KRW
-         , CASE L.KIND WHEN 'W' THEN 0 ELSE L.SALE_DOLR_UCST END                     AS NORM_UNIT_PRICE_USD
-         , CASE L.KIND WHEN 'W' THEN 0 ELSE L.SALE_WON_UCST END                      AS NORM_UNIT_PRICE_KRW
-         , CASE L.KIND WHEN 'W' THEN WP.GOOS_CAPA ELSE V.GOOS_CAPA END               AS CAPACITY
-         , CASE L.KIND WHEN 'W' THEN WM.BRAN_CD ELSE M.BRAN_CD END                   AS BRAND_CODE
-         , CASE L.KIND WHEN 'W' THEN WB.BRAN_NM ELSE BR.BRAN_NM END                  AS BRAND_NAME
-         , CASE L.KIND WHEN 'W' THEN WP.SIZE_UNIT_CD ELSE M.UNIT END                 AS UNIT_CODE
-         , CASE L.KIND WHEN 'W' THEN WI.MNGE_LVL_CD END                              AS GWP_PRODUCT_GRADE
-      FROM BILL B
-      JOIN TYPED L
-        ON L.COMP_CD = B.COMP_CD
-       AND L.STOR_CD = B.STOR_CD
-       AND L.SALE_DT = B.SALE_DT
-       AND L.POS_NO  = B.POS_NO
-       AND L.RCPT_NO = B.RCPT_NO
+           -- Header
+           H.COMP_CD
+         , H.STOR_CD
+         , H.SALE_DT
+         , H.POS_NO
+         , H.RCPT_NO
+         , H.BILL_NO
+         , H.BOND_GRN_CD AS WH_CODE
+         , 'E' AS DECL_TYPE
+         , H.SALE_DT || NVL(RPAD(H.SYSM_TM, 6, '0'), '000000') AS SALE_DATE
+         , 'E' AS DELIV_METHOD
+         , CASE WHEN H.NATI_CD = 'KOR' THEN '1' ELSE '2' END AS DOMESTIC_TYPE
+         , H.CUST_NM AS BUYER_NAME                                                       -- ※ 복호화 함수
+         , NA.COMM_PROP_CONT_1 AS NATIONALITY
+         , CASE WHEN H.PSPT_NO IS NOT NULL THEN '1' END AS PERSONAL_TYPE
+         , H.PSPT_NO AS PERSONAL_VALUE                                                   -- ※ 복호화 함수
+         , H.BIRT_DT
+         , H.DPAT_DT
+         , H.OPEN_NM
+         , ROUND(NVL(X.TRD_STD_EXCH_RTE, 0), 2) AS EXCHANGE_RATE
+         , CASE WHEN H.SALE_CRS_CLS_CD = 'OFF' THEN 'N' ELSE 'Y' END AS ELECTRONIC_COMMERCE_YN
+         , CASE WHEN H.GOOS_LOC_CLS_CD IN ('02', '12') THEN T.SHED_CD END AS CARRYOUT_LOC
+         , N.COMM_PROP_CONT_1 || N.COMM_PROP_CONT_2 || H.BOND_GRN_CD
+           || TO_CHAR(SYSDATE, 'YY') || 'C' AS NO_PREFIX
+         , H.PRIORITY
+         , H.BILL_PROC_CLS_CD
+         , H.GOOS_LOC_CLS_CD
+         , H.NATI_CD
+         , H.NET_SELL_DOLR_AMT
+           -- Detail
+         , D.GBN
+         , D.SEQ
+         , D.GOOS_CD
+         , D.MATCH_BY
+         , D.ITEM_TYPE
+         , D.HS_CODE
+         , D.ITEM_CODE
+         , D.ITEM_NAME
+         , D.ITEM_NORM
+         , D.ITEM_QTY
+         , D.ITEM_COST
+         , D.ITEM_AMOUNT
+         , D.MAKE_TYPE
+         , D.EVENT_TYPE_CODE
+         , D.ITEM_COST_KRW
+         , D.NORM_UNIT_PRICE_USD
+         , D.NORM_UNIT_PRICE_KRW
+         , D.CAPACITY
+         , D.BRAND_CODE
+         , D.BRAND_NAME
+         , D.UNIT_CODE
+         , D.GWP_PRODUCT_GRADE
+         , D.GWP_LINK_ITEM_CODE
+         , D.QTY_UNIT_CODE
+      FROM TT_SALE_BILL H
+      JOIN DTL D
+        ON D.COMP_CD = H.COMP_CD
+       AND D.STOR_CD = H.STOR_CD
+       AND D.BILL_NO = H.BILL_NO
       LEFT JOIN MA0151D N
-        ON N.COMP_CD         = '01'
-       AND N.WRK_MDUL_CD     = 'MA'
-       AND N.COMM_CTG_CD     = 'MA041'
-       AND N.COMM_CTG_DTL_CD = B.BOND_GRN_CD
+        ON N.COMP_CD = '01'
+       AND N.WRK_MDUL_CD = 'MA'
+       AND N.COMM_CTG_CD = 'MA041'
+       AND N.COMM_CTG_DTL_CD = H.BOND_GRN_CD
       LEFT JOIN MA0151D NA
-        ON NA.COMP_CD         = '01'
-       AND NA.WRK_MDUL_CD     = 'MA'
-       AND NA.COMM_CTG_CD     = 'MA024'
-       AND NA.COMM_CTG_DTL_CD = B.NATI_CD
+        ON NA.COMP_CD = '01'
+       AND NA.WRK_MDUL_CD = 'MA'
+       AND NA.COMM_CTG_CD = 'MA024'
+       AND NA.COMM_CTG_DTL_CD = H.NATI_CD
       LEFT JOIN TONG T
-        ON T.CORN_CD = B.STOC_CORN_CD
+        ON T.CORN_CD = NVL(H.ISSU_CORN_CD, H.STOC_CORN_CD)                             -- 출고코너 우선, 없으면 재고코너
       LEFT JOIN EXCH X
-        ON X.SALE_STD_DT = B.SALE_DT
-      LEFT JOIN MA0040C M
-        ON L.KIND    = 'G'
-       AND M.COMP_CD = '01'
-       AND M.GOOS_CD = L.GOOS_CD
-      LEFT JOIN MA0030C BR
-        ON BR.COMP_CD = M.COMP_CD
-       AND BR.BRAN_CD = M.BRAN_CD
-      LEFT JOIN MA3118I V
-        ON L.KIND    = 'G'
-       AND V.COMP_CD = '01'
-       AND V.GOOS_CD = L.GOOS_CD
-      LEFT JOIN WM0310C WM
-        ON L.KIND     = 'W'
-       AND WM.COMP_CD = '01'
-       AND WM.GOOS_CD = L.GOOS_CD
-      LEFT JOIN MA0030C WB
-        ON WB.COMP_CD = WM.COMP_CD
-       AND WB.BRAN_CD = WM.BRAN_CD
-      LEFT JOIN WM0314C WP
-        ON L.KIND     = 'W'
-       AND WP.COMP_CD = '01'
-       AND WP.GOOS_CD = L.GOOS_CD
-      LEFT JOIN WM0310I WI
-        ON L.KIND     = 'W'
-       AND WI.COMP_CD = '01'
-       AND WI.GOOS_CD = L.GOOS_CD
-      LEFT JOIN MA9301C RF
-        ON RF.COMP_CD            = '01'
-       AND RF.USE_YN             = 'Y'
-       AND RF.GOOS_CD            = L.GOOS_CD
-       AND RF.CSTM_GOODS_TYPE_CD = L.ITEM_TYPE
-     ORDER BY B.PRIORITY, B.DPAT_DT, B.SALE_DT, B.BILL_NO, L.KIND, L.SEQ;
+        ON X.SALE_STD_DT = H.SALE_DT
+     ORDER BY H.PRIORITY, H.DPAT_DT, H.SALE_DT, H.BILL_NO, D.GBN, D.SEQ
+;
 
 BEGIN
     DBMS_OUTPUT.ENABLE(NULL);
@@ -440,8 +784,8 @@ BEGIN
               V_DECL_NO, R.WH_CODE, 'DL8', V_SEQ, NULL, R.ITEM_TYPE, R.HS_CODE, R.ITEM_CODE, R.ITEM_NAME
             , R.ITEM_NORM, R.ITEM_QTY, R.ITEM_COST, R.ITEM_AMOUNT, R.MAKE_TYPE, R.EVENT_TYPE_CODE, R.ITEM_COST_KRW
             , R.NORM_UNIT_PRICE_USD, R.NORM_UNIT_PRICE_KRW, R.CAPACITY, R.BRAND_CODE, R.BRAND_NAME, R.UNIT_CODE
-            , R.GWP_PRODUCT_GRADE, NULL, 'EA'
-            , R.BILL_NO, DECODE(R.KIND, 'G', '상품', 'GWP'), R.GOOS_CD
+            , R.GWP_PRODUCT_GRADE, R.GWP_LINK_ITEM_CODE, R.QTY_UNIT_CODE
+            , R.BILL_NO, DECODE(R.GBN, 'G', '상품', 'GWP'), R.GOOS_CD
         );
 
         V_D_CNT := V_D_CNT + 1;
@@ -525,6 +869,35 @@ SELECT H.REF_PRIORITY
    AND D.WH_CODE        = H.WH_CODE
  GROUP BY H.REF_PRIORITY
  ORDER BY 1;
+
+
+-- 4-5. 마스터 조인으로 빠진 라인 (0 이어야 함)
+SELECT 'G' AS GBN, COUNT(*) AS DROP_CNT
+  FROM TT_SALE_BILL A
+     , SA0103D C
+ WHERE A.COMP_CD = C.COMP_CD
+   AND A.STOR_CD = C.STOR_CD
+   AND A.SALE_DT = C.SALE_DT
+   AND A.POS_NO  = C.POS_NO
+   AND A.RCPT_NO = C.RCPT_NO
+   AND NVL(C.SALE_CNCL_YN, 'N') = 'N'
+   AND NOT EXISTS (SELECT 1
+                     FROM MA0040C M
+                        , MA0030C B
+                    WHERE M.COMP_CD = '01'
+                      AND M.GOOS_CD = C.GOOS_CD
+                      AND B.COMP_CD = M.COMP_CD
+                      AND B.BRAN_CD = M.BRAN_CD)
+UNION ALL
+SELECT 'W', COUNT(*)
+  FROM TT_SALE_BILL A
+     , SA0109D G
+ WHERE A.COMP_CD = G.COMP_CD
+   AND A.STOR_CD = G.STOR_CD
+   AND A.SALE_DT = G.SALE_DT
+   AND A.POS_NO  = G.POS_NO
+   AND A.RCPT_NO = G.RCPT_NO
+   AND NOT EXISTS (SELECT 1 FROM WM0310C W WHERE W.COMP_CD = '01' AND W.GOOS_CD = G.GOOS_CD);
 
 
 /* ==========================================================================
