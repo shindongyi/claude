@@ -31,7 +31,8 @@
    0) 대상 교환권 TT_SALE_BILL
       - 날짜는 리터럴 (CTAS 에 바인드변수 X)  기준일 20261130 / 신고일 20261201
       - BO0101L (빌 1건 1행, PK COMP_CD+STOR_CD+BILL_NO) 조인
-        신고확정 = DELV_EDI_RPT_YN, 인도장 다녀옴 = BCA_RCEP_DT ※ 기준 컬럼 고객 확인
+        신고확정 = DELV_EDI_RPT_YN ※ 기준 컬럼 고객 확인
+      - 인도장 다녀옴 = 빌 이력 BO0101H 에 GOOS_LOC_CLS_CD '31'(인도장) 있음 → 제외
    ========================================================================== */
 -- DROP TABLE TT_SALE_BILL PURGE;
 CREATE TABLE TT_SALE_BILL AS
@@ -82,7 +83,6 @@ SELECT /*+ FULL(A) PARALLEL(A 4) */
    AND A.BILL_PROC_CLS_CD IN ('01', '02')                                -- 면장등록 / 면장확정
    AND A.GOOS_LOC_CLS_CD  IN ('01', '02', '11', '12')                    -- 점포 / 통물 / 점미래보세 / 통물미래보세
    AND NVL(BL.DELV_EDI_RPT_YN, 'N') = 'N'                                -- 신고 확정 안 된 것 ※ 기준 컬럼 확인
-   AND BL.BCA_RCEP_DT IS NULL                                            -- 인도장 안 다녀온 것 (인도장 접수 이력 없음)
    AND NVL(BL.PUR_CNCL_YN, 'N') = 'N'                                    -- 구매취소 아닌 것
    -- 판매취소 아닌 것
    AND NOT EXISTS (SELECT 1
@@ -91,7 +91,14 @@ SELECT /*+ FULL(A) PARALLEL(A 4) */
                       AND E.STOR_CD       = A.STOR_CD
                       AND E.BILL_NO       = A.BILL_NO
                       AND E.SALE_TYPE_CD != A.SALE_TYPE_CD
-                      AND E.SALE_DT      <= '20261130');
+                      AND E.SALE_DT      <= '20261130')
+   -- 인도장 안 다녀온 것 (빌 이력에 상품위치 31 인도장 없음)
+   AND NOT EXISTS (SELECT 1
+                     FROM BO0101H HS
+                    WHERE HS.COMP_CD         = A.COMP_CD
+                      AND HS.STOR_CD         = A.STOR_CD
+                      AND HS.BILL_NO         = A.BILL_NO
+                      AND HS.GOOS_LOC_CLS_CD = '31');
 
 CREATE INDEX TT_SALE_BILL_IX1 ON TT_SALE_BILL (COMP_CD, STOR_CD, SALE_DT, POS_NO, RCPT_NO);
 
