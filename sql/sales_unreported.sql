@@ -328,8 +328,8 @@ DTL AS (
            END AS UNIT_CODE
          , '' AS GWP_PRODUCT_GRADE
          , '' AS GWP_LINK_ITEM_CODE
-         , CASE WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD <> '348' THEN 'U'
-                ELSE 'EA' END AS QTY_UNIT_CODE                                       -- ※ step2 QTY_UNIT_VAL 값과 같게
+         , CASE WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD <> '348' THEN '갑'  /* 액상담배를 제외한 나머지 담배 */
+                ELSE 'EA' END AS QTY_UNIT_CODE
       FROM CODED2 A
       JOIN MA0040C M
         ON M.COMP_CD = '01'
