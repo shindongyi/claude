@@ -173,6 +173,7 @@ SELECT COUNT(DISTINCT A.BILL_NO) LATE_CNCL_BILLS
 - ① 신규: 세관상품코드(AGIG 6번째='1' → 5/6+SUBSTR(2,11))가 MA9301C 에 신고(EDI_RPT_YN='Y') 안 된 것
 - ② 정정: 신고된 것 중 12/2~12/8 MA0045H 가격변경(운영 CUR_GOODS 조건)
 - 수량단위: 담배(06, 348 제외) = '갑'
+- 12/1 하드코딩 제외 상품(NOT IN) 제거, GWP 는 같은 TT 에 UNION ALL (신규만)
 
 | # | 확인 |
 |---|---|
@@ -180,5 +181,5 @@ SELECT COUNT(DISTINCT A.BILL_NO) LATE_CNCL_BILLS
 | Q34 | ✅ IFMA05M.GOOS_CD = to-be 세관상품코드 (12/1 스크립트 기준) |
 | Q35 | EDI_DOC_STAT_CD 초기값 (전송 배치가 읽는 값) |
 | Q36 | 12/1 제출분(PP_181783_GWANSE_EXPORT_261201)을 "신고됨"으로 볼지 |
-| Q37 | GWP 포함 여부 (12/1 스크립트는 상품만) |
+| Q37 | ✅ GWP 포함 (신규만, 가격 0). GWP 세관상품코드·제조구분·상품종류코드 값 확인 |
 | Q38 | 품명 200 Byte → IFMA05M GOOS_NM 100 / CSTM_GOOS_NM 150 Byte 로 자름. 어느 컬럼에 품명 넣는지 |
