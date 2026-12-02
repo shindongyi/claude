@@ -184,7 +184,7 @@ SELECT '상품' AS GOOS_GWP
    2-2) 가격변동 (CHG) — 기 신고 템프테이블(1차 EXPORT_2 + 2차 EXPORT_20261202) 기준
         컬럼 순서·이름은 2-1) 과 동일, 신고 항목은 신고 때 값 그대로
         운영 배치 CUR_GOODS 조건(MA0045H 가격변경 이력)을 신고일 다음날~오늘로 적용
-        + 단가(미화·원화)는 오늘 값, 신고 단가와 다른 것만 (올랐다 원복된 건 제외)
+        단가(미화·원화)는 오늘 값 (신고 단가와 비교 안 함 — 운영 배치와 같은 기준)
         같은 상품이 1차·2차 둘 다 있으면 2차(최근) 기준
    ========================================================================== */
 -- DROP TABLE /* [AMDF-51562] 면세PJT 오픈대상 마이그 */ TT_GOODS_EDI_CHG_261208 ;
@@ -274,7 +274,7 @@ SELECT '상품' AS GOOS_GWP
                                          AND X.SALE_UCST_DOLR_AMT <> H.SALE_UCST_DOLR_AMT))
        ) TOT
  WHERE NVL(TOT.NEW_USD, 0) > 0                                        -- 단가 0인 경우 제외
-   AND TOT.NEW_USD <> TO_NUMBER(TOT.EDI_GOOS_UCOS_AMT)                -- 가격 바뀐 것만
+-- AND TOT.NEW_USD <> TO_NUMBER(TOT.EDI_GOOS_UCOS_AMT)                -- (뺌) 이력 조건으로 대상 결정, 원복 건도 신고
 ;
 
 
