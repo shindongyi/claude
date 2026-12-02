@@ -5,13 +5,13 @@
 
    구분 (고객 요청 : 상품신고 / 가격변동신고 따로)
      ① 상품신고   NEW (EDI_RPT_CLS_CD '1') : 1차(EXPORT_2)·2차(EXPORT_20261202) 신고 안 된 상품   → 2-1)
-     ② 가격변동   CHG (EDI_RPT_CLS_CD '3') : 2차 신고(20261202)한 상품 중 신고 단가 ≠ 현재 단가 → 2-2)
+     ② 가격변동   CHG (EDI_RPT_CLS_CD '3') : 1차·2차 신고한 상품 중 신고 단가 ≠ 현재 단가 → 2-2) (1) 불필요)
      ③ GWP        NEW (EDI_RPT_CLS_CD '1') : 신고 안 된 GWP (가격 0 → 가격변동 없음)          → 2-3)
 
    순서
      1)   TT_GOODS_EDI_TMP_261208  : 상품 기본 (신고분 제외)
      2-1) TT_GOODS_EDI_NEW_261208  : 상품신고 항목 변환
-     2-2) TT_GOODS_EDI_CHG_261208  : 가격변동 (2차 신고 행 + 현재 단가)
+     2-2) TT_GOODS_EDI_CHG_261208  : 가격변동 (1차·2차 신고 행 + 현재 단가)
      2-3) TT_GWP_EDI_261208        : GWP 신고 항목
      3)   TMP_IFMA05M DDL
      4)   PL/SQL 적재 (세 테이블 → TMP, INFC_ID 채번)
@@ -181,9 +181,10 @@ SELECT '상품' AS GOOS_GWP
 
 
 /* ==========================================================================
-   2-2) 가격변동 (CHG) — 2차 신고(20261202) 상품 중 현재 단가가 신고 단가와 다른 것
-        신고 항목은 2차 신고 때 값 그대로, 단가(미화·원화)만 현재 값
-        ※ 20261202 테이블 컬럼 = 12/1 EXPORT 테이블 구조로 가정
+   2-2) 가격변동 (CHG) — 기 신고(1차 EXPORT_2 + 2차 EXPORT_20261202) 상품 중 현재 단가 ≠ 신고 단가
+        신고 항목은 신고 때 값 그대로, 단가(미화·원화)만 현재 값
+        1) TT_GOODS_EDI_TMP_261208 안 씀 (신고 테이블에서 바로)
+        ※ 1차·2차 테이블 컬럼 = 12/1 EXPORT 테이블 구조로 가정
    ========================================================================== */
 -- DROP TABLE /* [AMDF-51562] 면세PJT 오픈대상 마이그 */ TT_GOODS_EDI_CHG_261208 ;
 CREATE /* [AMDF-51562] 면세PJT 오픈대상 마이그 */ TABLE TT_GOODS_EDI_CHG_261208 AS
@@ -192,7 +193,7 @@ SELECT '상품' AS GOOS_GWP
      , X.COMP_CD
      , X.ORG_GOOS_CD AS GOOS_CD
      , X.GUYU_CD
-     , X.GOOS_CD AS CSTM_GOOS_CD_NEW                                     -- 2차 신고 상품코드 (세관상품코드)
+     , X.GOOS_CD AS CSTM_GOOS_CD_NEW                                     -- 기 신고 상품코드 (세관상품코드)
      , X.GOOS_NM AS ITEM_NM
      , X.CSTM_STDZ_CONT AS STDZ_CONT
      , TRUNC(X.NEW_USD * X.TRD_STD_EXCH_RTE) AS SALE_UCST_WON_AMT        -- 현재 단가(원화)
@@ -210,8 +211,9 @@ SELECT '상품' AS GOOS_GWP
      , CAST(NULL AS VARCHAR2(10)) AS GWP_GRADE
      , NVL(X.USE_YN, 'Y') AS USE_YN
      , X.BEF_CSTM_GOOS_CD
-     , X.EDI_GOOS_UCOS_AMT AS OLD_UCOS_AMT                               -- 2차 신고 단가(미화)
-     , X.SALE_UCST_WON_AMT AS OLD_WON_AMT                                -- 2차 신고 단가(원화)
+     , X.EDI_GOOS_UCOS_AMT AS OLD_UCOS_AMT                               -- 기 신고 단가(미화)
+     , X.SALE_UCST_WON_AMT AS OLD_WON_AMT                                -- 기 신고 단가(원화)
+     , X.RPT_SRC                                                         -- 1차 / 2차
   FROM (
         SELECT P.*
              , A.COMP_CD
@@ -224,7 +226,25 @@ SELECT '상품' AS GOOS_GWP
                                                 AND F.STOR_CD IN ('05', '15', '17'))
                                           , A.GOOS_CD, TO_CHAR(SYSDATE, 'YYYYMMDD'), 'Y', 'SALE_UCST_DOLR_AMT') AS NEW_USD
              , G.TRD_STD_EXCH_RTE
-          FROM SM_DF.PP_181783_GWANSE_EXPORT_20261202 P
+          FROM (-- 기 신고분 : 1차 + 2차, 같은 상품이 둘 다 있으면 2차(최근) 기준
+                SELECT *
+                  FROM (SELECT Z.*
+                             , ROW_NUMBER() OVER (PARTITION BY Z.GOOS_CD ORDER BY Z.RPT_SRC DESC) AS RN
+                          FROM (SELECT '1차' AS RPT_SRC
+                                     , GUYU_CD, GOOS_CD, GOOS_NM, CSTM_STDZ_CONT, SALE_UCST_WON_AMT, EDI_GOOS_UCOS_AMT, HS_CD
+                             , GOOS_TYPE_GUBUN, ENTE_GUBUN, CSTM_GOOS_CTG_CD, BRAN_CD, BRAN_NM, UNIT_OBTE_QTY, YNGRYANG
+                             , GOOS_CAPA, GOOS_BOTL_CNT, USE_YN, BEF_CSTM_GOOS_CD
+                                  FROM SM_DF.PP_181783_GWANSE_EXPORT_2
+                                UNION ALL
+                                SELECT '2차' AS RPT_SRC
+                                     , GUYU_CD, GOOS_CD, GOOS_NM, CSTM_STDZ_CONT, SALE_UCST_WON_AMT, EDI_GOOS_UCOS_AMT, HS_CD
+                             , GOOS_TYPE_GUBUN, ENTE_GUBUN, CSTM_GOOS_CTG_CD, BRAN_CD, BRAN_NM, UNIT_OBTE_QTY, YNGRYANG
+                             , GOOS_CAPA, GOOS_BOTL_CNT, USE_YN, BEF_CSTM_GOOS_CD
+                                  FROM SM_DF.PP_181783_GWANSE_EXPORT_20261202
+                               ) Z
+                       )
+                 WHERE RN = 1
+               ) P
              , MA0040C A
              , MA0140I G
          WHERE A.COMP_CD = '01'
@@ -305,14 +325,15 @@ UNION ALL
 SELECT 'NEW GWP', COUNT(*) FROM TT_GWP_EDI_261208;
 
 -- 가격변동 내역 (신고 단가 → 현재 단가)
-SELECT CSTM_GOOS_CD_NEW
+SELECT RPT_SRC
+     , CSTM_GOOS_CD_NEW
      , GOOS_CD
      , OLD_UCOS_AMT
      , EDI_GOOS_UCOS_AMT
      , OLD_WON_AMT
      , SALE_UCST_WON_AMT
   FROM TT_GOODS_EDI_CHG_261208
- ORDER BY CSTM_GOOS_CD_NEW;
+ ORDER BY RPT_SRC, CSTM_GOOS_CD_NEW;
 
 
 /* ==========================================================================
@@ -329,7 +350,7 @@ ALTER TABLE TMP_IFMA05M ADD
     , REF_GOOS_CD        VARCHAR2(20)      -- 원 상품코드
     , REF_BEF_CSTM_CD    VARCHAR2(24)      -- 이전상품코드
     , REF_ITEM_NM        VARCHAR2(200)     -- 품명 원본 (자르기 전)
-    , REF_OLD_UCOS_AMT   VARCHAR2(20)      -- 가격변동 : 2차 신고 단가(미화)
+    , REF_OLD_UCOS_AMT   VARCHAR2(20)      -- 가격변동 : 기 신고 단가(미화)
 );
 
 
