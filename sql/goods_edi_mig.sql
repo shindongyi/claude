@@ -219,11 +219,15 @@ SELECT '상품' AS GOOS_GWP
              , A.COMP_CD
              , A.GOOS_CD AS ORG_GOOS_CD
              , US_OWNER.FN_MA_GOOS_SDT_UCST(A.COMP_CD
-                                          , (SELECT MIN(F.STOR_CD)
-                                               FROM MA0044I F
-                                              WHERE F.COMP_CD = A.COMP_CD
-                                                AND F.GOOS_CD = A.GOOS_CD
-                                                AND F.STOR_CD IN ('05', '15', '17'))
+                                          , (SELECT MAX(H.STOR_CD) KEEP (DENSE_RANK LAST ORDER BY H.ST_DT)   -- ★ 가격변경 난 점 (MIN 이면 본점만 들어감)
+                                               FROM MA0045H H
+                                              WHERE H.COMP_CD = A.COMP_CD
+                                                AND H.GOOS_CD = A.GOOS_CD
+                                                AND H.STOR_CD IN ('05', '15', '17')
+                                                AND NVL(H.REFL_YN, 'N') = 'Y'
+                                                AND H.ST_DT > DECODE(R.RPT_SRC, '2차', '20261202', '20261201')
+                                                AND H.ST_DT <= TO_CHAR(SYSDATE, 'YYYYMMDD')
+                                                AND H.PRIC_CHG_RESN_CD IS NOT NULL)
                                           , A.GOOS_CD, TO_CHAR(SYSDATE, 'YYYYMMDD'), 'Y', 'SALE_UCST_DOLR_AMT') AS NEW_USD
              , G.TRD_STD_EXCH_RTE
           FROM (-- 기 신고 템프테이블 : 1차 + 2차, 같은 상품이면 2차(최근)

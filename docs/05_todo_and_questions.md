@@ -184,4 +184,5 @@ SELECT COUNT(DISTINCT A.BILL_NO) LATE_CNCL_BILLS
 | Q37 | GWP 세관상품코드·제조구분·상품종류코드 값 |
 | Q38 | 품명 200 Byte → GOOS_NM 100 / CSTM_GOOS_NM 150 Byte 로 자름. 어느 컬럼에 품명 넣는지 |
 | Q39 | 1차(EXPORT_2)·2차(EXPORT_20261202) 테이블 컬럼이 12/1 EXPORT 구조와 같은지 |
+| Q41 | 가격변동 단가 점코드: MIN(STOR_CD) → 가격변경 난 점(마지막 변경). 여러 점이 다르게 바뀌면 어느 점 가격으로 신고하는지 (백담당 확인) |
 | Q40 | 1차 신고일 (가격변동 이력 시작 기준, 지금 20261201 가정) |
