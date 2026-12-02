@@ -183,7 +183,8 @@ SELECT '상품' AS GOOS_GWP
 /* ==========================================================================
    2-2) 가격변동 (CHG) — 기 신고 템프테이블(1차 EXPORT_2 + 2차 EXPORT_20261202) 기준
         컬럼 순서·이름은 2-1) 과 동일, 신고 항목은 신고 때 값 그대로
-        단가(미화·원화)만 오늘 값으로 다시 구해서 신고 단가와 다른 것만
+        운영 배치 CUR_GOODS 조건(MA0045H 가격변경 이력)을 신고일 다음날~오늘로 적용
+        + 단가(미화·원화)는 오늘 값, 신고 단가와 다른 것만 (올랐다 원복된 건 제외)
         같은 상품이 1차·2차 둘 다 있으면 2차(최근) 기준
    ========================================================================== */
 -- DROP TABLE /* [AMDF-51562] 면세PJT 오픈대상 마이그 */ TT_GOODS_EDI_CHG_261208 ;
@@ -254,6 +255,23 @@ SELECT '상품' AS GOOS_GWP
            AND G.CUR_CD = 'USD'
            AND G.EXCH_RTE_NOTI_CD = '01'
            AND G.SALE_STD_DT = TO_CHAR(SYSDATE, 'YYYYMMDD')
+           -- ★ 운영 배치 CUR_GOODS 조건 : 신고일 다음날 ~ 오늘 사이에 가격변경 이력이 있는 상품
+           AND A.HS_CD IS NOT NULL
+           AND EXISTS (SELECT 1
+                         FROM MA0045H H                                     /* 점별상품가격변경이력 */
+                        WHERE H.COMP_CD = A.COMP_CD
+                          AND H.GOOS_CD = A.GOOS_CD
+                          AND NVL(H.REFL_YN, 'N') = 'Y'
+                          AND H.ST_DT > DECODE(R.RPT_SRC, '2차', '20261202', '20261201')   -- ※ 1차 신고일 확인
+                          AND H.ST_DT <= TO_CHAR(SYSDATE, 'YYYYMMDD')
+                          AND H.PRIC_CHG_RESN_CD IS NOT NULL
+                          AND EXISTS (SELECT 1
+                                        FROM MA0045H X
+                                       WHERE X.COMP_CD = H.COMP_CD
+                                         AND X.STOR_CD = H.STOR_CD
+                                         AND X.GOOS_CD = H.GOOS_CD
+                                         AND X.END_DT = TO_CHAR(TO_DATE(H.ST_DT, 'YYYYMMDD') - 1, 'YYYYMMDD')
+                                         AND X.SALE_UCST_DOLR_AMT <> H.SALE_UCST_DOLR_AMT))
        ) TOT
  WHERE NVL(TOT.NEW_USD, 0) > 0                                        -- 단가 0인 경우 제외
    AND TOT.NEW_USD <> TO_NUMBER(TOT.EDI_GOOS_UCOS_AMT)                -- 가격 바뀐 것만
