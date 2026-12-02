@@ -185,6 +185,8 @@ SELECT '상품' AS GOOS_GWP
         컬럼 순서·이름은 2-1) 과 동일, 신고 항목은 신고 때 값 그대로
         운영 배치 CUR_GOODS 조건(MA0045H 가격변경 이력)을 신고일 다음날~오늘로 적용
         단가(미화·원화)는 오늘 값 (신고 단가와 비교 안 함 — 운영 배치와 같은 기준)
+        단가 점코드·GROUP BY 는 프로시저 SP_IFMA05M_CRE_D 와 동일 (G1 점별상품 × H 브랜드계약 × I 유효점)
+        → 점별 단가가 다르면 한 상품이 여러 행 (프로시저와 같음, 5-2 중복 체크에서 보임)
         같은 상품이 1차·2차 둘 다 있으면 2차(최근) 기준
    ========================================================================== */
 -- DROP TABLE /* [AMDF-51562] 면세PJT 오픈대상 마이그 */ TT_GOODS_EDI_CHG_261208 ;
@@ -215,20 +217,30 @@ SELECT '상품' AS GOOS_GWP
      , TOT.EDI_GOOS_UCOS_AMT AS OLD_UCOS_AMT                          -- 기 신고 단가(미화)
      , TOT.SALE_UCST_WON_AMT AS OLD_WON_AMT                           -- 기 신고 단가(원화)
      , TOT.RPT_SRC                                                    -- 1차 / 2차
-  FROM (SELECT R.*
+     , TOT.PRC_STOR_CD                                                -- 단가 기준 점
+     , TOT.STOR_UCST_DOLR_AMT                                         -- 점별 단가
+  FROM (SELECT R.RPT_SRC
+             , R.GOOS_CD
+             , R.GOOS_NM
+             , R.CSTM_STDZ_CONT
+             , R.SALE_UCST_WON_AMT
+             , R.EDI_GOOS_UCOS_AMT
+             , R.HS_CD
+             , R.GOOS_TYPE_GUBUN
+             , R.ENTE_GUBUN
+             , R.CSTM_GOOS_CTG_CD
+             , R.BRAN_CD
+             , R.BRAN_NM
+             , R.UNIT_OBTE_QTY
+             , R.YNGRYANG
+             , R.GOOS_CAPA
+             , R.GOOS_BOTL_CNT
+             , R.BEF_CSTM_GOOS_CD
              , A.COMP_CD
              , A.GOOS_CD AS ORG_GOOS_CD
-             , US_OWNER.FN_MA_GOOS_SDT_UCST(A.COMP_CD
-                                          , (SELECT MAX(H.STOR_CD) KEEP (DENSE_RANK LAST ORDER BY H.ST_DT)   -- ★ 가격변경 난 점 (MIN 이면 본점만 들어감)
-                                               FROM MA0045H H
-                                              WHERE H.COMP_CD = A.COMP_CD
-                                                AND H.GOOS_CD = A.GOOS_CD
-                                                AND H.STOR_CD IN ('05', '15', '17')
-                                                AND NVL(H.REFL_YN, 'N') = 'Y'
-                                                AND H.ST_DT > DECODE(R.RPT_SRC, '2차', '20261202', '20261201')
-                                                AND H.ST_DT <= TO_CHAR(SYSDATE, 'YYYYMMDD')
-                                                AND H.PRIC_CHG_RESN_CD IS NOT NULL)
-                                          , A.GOOS_CD, TO_CHAR(SYSDATE, 'YYYYMMDD'), 'Y', 'SALE_UCST_DOLR_AMT') AS NEW_USD
+             , MIN(I.STOR_CD) AS PRC_STOR_CD                                  -- 단가 기준 점 (검토용)
+             , G1.SALE_UCST_DOLR_AMT AS STOR_UCST_DOLR_AMT                    -- 점별 단가 (검토용)
+             , US_OWNER.FN_MA_GOOS_SDT_UCST(A.COMP_CD, MIN(I.STOR_CD), A.GOOS_CD, TO_CHAR(SYSDATE, 'YYYYMMDD'), 'Y', 'SALE_UCST_DOLR_AMT') AS NEW_USD
              , G.TRD_STD_EXCH_RTE
           FROM (-- 기 신고 템프테이블 : 1차 + 2차, 같은 상품이면 2차(최근)
                 SELECT *
@@ -249,33 +261,69 @@ SELECT '상품' AS GOOS_GWP
                        )
                  WHERE RN = 1
                ) R
-             , MA0040C A
-             , MA0140I G
+             , MA0040C A                                                      /* 마스터_상품마스터코드 */
+             , MA0044I G1                                                     /* ★ 점별상품 */
+             , MA0031L H                                                      /* ★ 마스터_브랜드계약정보 */
+             , MA8059C I                                                      /* ★ 하드코딩_유효점 체크 */
+             , MA0140I G                                                      /* 마스터_환율정보 */
          WHERE A.COMP_CD = '01'
            AND SUBSTR(A.GOOS_CD, 2, 11) = SUBSTR(R.GOOS_CD, 2, 11)
            AND (   SUBSTR(R.GOOS_CD, 1, 1) = SUBSTR(A.GOOS_CD, 1, 1)                     -- 일반 코드
                 OR SUBSTR(R.GOOS_CD, 1, 1) = DECODE(A.GOOS_TYPE_CD, '1', '5', '6'))      -- W 코드 (5/6)
+           AND A.HS_CD IS NOT NULL
            AND G.COMP_CD = A.COMP_CD
            AND G.CUR_CD = 'USD'
            AND G.EXCH_RTE_NOTI_CD = '01'
            AND G.SALE_STD_DT = TO_CHAR(SYSDATE, 'YYYYMMDD')
-           -- ★ 운영 배치 CUR_GOODS 조건 : 신고일 다음날 ~ 오늘 사이에 가격변경 이력이 있는 상품
-           AND A.HS_CD IS NOT NULL
+           -- ★ 프로시저 SP_IFMA05M_CRE_D 와 동일 : 점별상품(G1) × 브랜드계약(H) × 유효점(I)
+           AND A.COMP_CD = G1.COMP_CD
+           AND A.GOOS_CD = G1.GOOS_CD
+           AND G1.COMP_CD = H.COMP_CD
+           AND G1.STOR_CD = H.STOR_CD
+           AND A.BRAN_CD = H.BRAN_CD
+           AND TO_CHAR(SYSDATE, 'YYYYMMDD') BETWEEN H.CNTR_ST_DT AND H.CNTR_END_DT
+           AND H.COMP_CD = I.COMP_CD
+           AND H.STOR_CD = I.STOR_CD
+           AND TO_CHAR(SYSDATE, 'YYYYMMDD') BETWEEN I.ST_DT AND I.END_DT
+           -- ★ 유효한 점에 가격변경 발생했는지 체크 (프로시저는 오늘 하루 → 마이그는 신고일 다음날 ~ 오늘)
+           --   + 운영 배치 CUR_GOODS 조건 (반영·변경사유·직전 단가와 다름)
            AND EXISTS (SELECT 1
-                         FROM MA0045H H                                     /* 점별상품가격변경이력 */
-                        WHERE H.COMP_CD = A.COMP_CD
-                          AND H.GOOS_CD = A.GOOS_CD
-                          AND NVL(H.REFL_YN, 'N') = 'Y'
-                          AND H.ST_DT > DECODE(R.RPT_SRC, '2차', '20261202', '20261201')   -- ※ 1차 신고일 확인
-                          AND H.ST_DT <= TO_CHAR(SYSDATE, 'YYYYMMDD')
-                          AND H.PRIC_CHG_RESN_CD IS NOT NULL
+                         FROM MA0045H T                                     /* 점별상품가격변경이력 */
+                        WHERE T.COMP_CD = G1.COMP_CD
+                          AND T.STOR_CD = G1.STOR_CD
+                          AND T.GOOS_CD = G1.GOOS_CD
+                          AND NVL(T.REFL_YN, 'N') = 'Y'
+                          AND T.ST_DT > DECODE(R.RPT_SRC, '2차', '20261202', '20261201')   -- ※ 1차 신고일 확인
+                          AND T.ST_DT <= TO_CHAR(SYSDATE, 'YYYYMMDD')
+                          AND T.PRIC_CHG_RESN_CD IS NOT NULL
                           AND EXISTS (SELECT 1
                                         FROM MA0045H X
-                                       WHERE X.COMP_CD = H.COMP_CD
-                                         AND X.STOR_CD = H.STOR_CD
-                                         AND X.GOOS_CD = H.GOOS_CD
-                                         AND X.END_DT = TO_CHAR(TO_DATE(H.ST_DT, 'YYYYMMDD') - 1, 'YYYYMMDD')
-                                         AND X.SALE_UCST_DOLR_AMT <> H.SALE_UCST_DOLR_AMT))
+                                       WHERE X.COMP_CD = T.COMP_CD
+                                         AND X.STOR_CD = T.STOR_CD
+                                         AND X.GOOS_CD = T.GOOS_CD
+                                         AND X.END_DT = TO_CHAR(TO_DATE(T.ST_DT, 'YYYYMMDD') - 1, 'YYYYMMDD')
+                                         AND X.SALE_UCST_DOLR_AMT <> T.SALE_UCST_DOLR_AMT))
+         GROUP BY R.RPT_SRC
+                , R.GOOS_CD
+                , R.GOOS_NM
+                , R.CSTM_STDZ_CONT
+                , R.SALE_UCST_WON_AMT
+                , R.EDI_GOOS_UCOS_AMT
+                , R.HS_CD
+                , R.GOOS_TYPE_GUBUN
+                , R.ENTE_GUBUN
+                , R.CSTM_GOOS_CTG_CD
+                , R.BRAN_CD
+                , R.BRAN_NM
+                , R.UNIT_OBTE_QTY
+                , R.YNGRYANG
+                , R.GOOS_CAPA
+                , R.GOOS_BOTL_CNT
+                , R.BEF_CSTM_GOOS_CD
+                , A.COMP_CD
+                , A.GOOS_CD
+                , G1.SALE_UCST_DOLR_AMT                                       -- ★ 프로시저와 동일 : 점별 단가가 다르면 행이 나뉨
+                , G.TRD_STD_EXCH_RTE
        ) TOT
  WHERE NVL(TOT.NEW_USD, 0) > 0                                        -- 단가 0인 경우 제외
 -- AND TOT.NEW_USD <> TO_NUMBER(TOT.EDI_GOOS_UCOS_AMT)                -- (뺌) 이력 조건으로 대상 결정, 원복 건도 신고
