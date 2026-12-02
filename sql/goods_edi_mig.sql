@@ -5,14 +5,13 @@
 
    구분 (고객 요청 : 상품신고 / 가격변동신고 따로)
      ① 상품신고   NEW (EDI_RPT_CLS_CD '1') : 1차(EXPORT_2)·2차(EXPORT_20261202) 신고 안 된 상품   → 2-1)
-     ② 가격변동   CHG (EDI_RPT_CLS_CD '3') : 1차·2차 신고한 상품 중 신고 단가 ≠ 현재 단가 → 1-2) + 2-2)
+     ② 가격변동   CHG (EDI_RPT_CLS_CD '3') : 1차·2차 신고한 상품 중 신고 단가 ≠ 현재 단가 → 2-2) (1) 안 씀)
      ③ GWP        NEW (EDI_RPT_CLS_CD '1') : 신고 안 된 GWP (가격 0 → 가격변동 없음)          → 2-3)
 
    순서
-     1)   TT_GOODS_EDI_TMP_261208      : 상품 기본 (신고분 제외)
-     1-2) TT_GOODS_EDI_TMP_CHG_261208  : 상품 기본 (기 신고분만) — 1) 과 조건 하나만 다름
+     1)   TT_GOODS_EDI_TMP_261208  : 상품 기본 (신고분 제외) — 상품신고용
      2-1) TT_GOODS_EDI_NEW_261208  : 상품신고 항목 변환
-     2-2) TT_GOODS_EDI_CHG_261208  : 가격변동 항목 변환 (2-1 과 같음 + 단가 비교)
+     2-2) TT_GOODS_EDI_CHG_261208  : 가격변동 (기 신고 템프테이블 + 오늘 단가, 컬럼은 2-1 과 동일)
      2-3) TT_GWP_EDI_261208        : GWP 신고 항목
      3)   TMP_IFMA05M DDL
      4)   PL/SQL 적재 (세 테이블 → TMP, INFC_ID 채번)
@@ -85,87 +84,6 @@ SELECT ROWNUM RNUM, T.*
            AND NOT EXISTS (SELECT 1
                              FROM SM_DF.PP_181783_GWANSE_EXPORT_20261202 TT
                             WHERE SUBSTR(A.GOOS_CD, 2, 11) = SUBSTR(TT.GOOS_CD, 2, 11))
-         GROUP BY A.COMP_CD
-                , A.GOOS_TYPE_CD
-                , A.GOOS_CD
-                , B.AGIG_CD
-                , A.BRAN_CD
-                , C.BRAN_NM
-                , A.REF_NO
-                , A.GOOS_NM
-                , A.HS_CD
-                , C.ENTE_SCAL_CLS_CD
-                , A.UNIT_OBTE_QTY
-                , A.GOOS_LGRP_CD
-                , D.GOOS_CAPA
-                , D.GOOS_BOTL_CNT
-                , A.CSTM_GOOS_CD
-                , A.CSTM_GOOS_CTG_CD
-                , G.TRD_STD_EXCH_RTE
-       ) T
-;
-
-
-/* ==========================================================================
-   1-2) 상품 기본 (가격변동용) — 1) 과 같고, 신고분 제외 → 기 신고분만
-   ========================================================================== */
--- DROP TABLE /* [AMDF-51562] 면세PJT 오픈대상 마이그 */ TT_GOODS_EDI_TMP_CHG_261208 ;
-CREATE /* [AMDF-51562] 면세PJT 오픈대상 마이그 */ TABLE TT_GOODS_EDI_TMP_CHG_261208 AS
-SELECT ROWNUM RNUM, T.*
-  FROM (
-        SELECT DISTINCT A.COMP_CD
-             , A.GOOS_TYPE_CD
-             , A.GOOS_CD
-             , SUBSTR(B.AGIG_CD, 6, 1) AGIG_CD
-             , A.BRAN_CD
-             , C.BRAN_NM
-             , A.REF_NO
-             , A.GOOS_NM
-             , A.HS_CD
-             , C.ENTE_SCAL_CLS_CD
-             , A.UNIT_OBTE_QTY
-             , A.GOOS_LGRP_CD
-             , NVL(D.GOOS_CAPA, 0) GOOS_CAPA
-             , NVL(D.GOOS_BOTL_CNT, 0) GOOS_BOTL_CNT
-             , A.CSTM_GOOS_CD
-             , A.CSTM_GOOS_CTG_CD
-             , US_OWNER.FN_MA_GOOS_SDT_UCST(A.COMP_CD, MIN(F.STOR_CD), A.GOOS_CD, TO_CHAR(SYSDATE, 'YYYYMMDD'), 'Y', 'SALE_UCST_DOLR_AMT') AS EDI_GOOS_UCOS_AMT
-             , TRUNC(NVL(US_OWNER.FN_MA_GOOS_SDT_UCST(A.COMP_CD, MIN(F.STOR_CD), A.GOOS_CD, TO_CHAR(SYSDATE, 'YYYYMMDD'), 'Y', 'SALE_UCST_DOLR_AMT'), 0) * G.TRD_STD_EXCH_RTE) AS SALE_UCST_WON_AMT   /*판매단가원화금액*/
-          FROM MA0040C A
-             , MA0042L B
-             , MA0030C C
-             , MA3118I D
-             , MA0031L E
-             , MA0044I F
-             , MA0140I G
-         WHERE A.COMP_CD = B.COMP_CD
-           AND A.GOOS_CD = B.GOOS_CD
-           AND A.COMP_CD = C.COMP_CD
-           AND A.BRAN_CD = C.BRAN_CD
-           AND A.COMP_CD = D.COMP_CD(+)
-           AND A.GOOS_CD = D.GOOS_CD(+)
-           AND C.COMP_CD = E.COMP_CD(+)
-           AND C.BRAN_CD = E.BRAN_CD(+)
-           AND A.COMP_CD = F.COMP_CD
-           AND A.GOOS_CD = F.GOOS_CD
-           AND E.STOR_CD = F.STOR_CD
-           AND B.BRCD_CLS_CD = '02'
-           AND TO_CHAR(SYSDATE, 'YYYYMMDD') BETWEEN B.ST_DT AND B.END_DT
-           AND NVL(E.STOR_CD(+), '05') IN ('05', '15', '17')
-           AND TO_CHAR(SYSDATE, 'YYYYMMDD') BETWEEN NVL(E.CNTR_ST_DT(+), TO_CHAR(SYSDATE, 'YYYYMMDD')) AND NVL(E.CNTR_END_DT, TO_CHAR(SYSDATE, 'YYYYMMDD'))
-           AND NVL(E.USE_YN(+), 'Y') = 'Y'
-           AND F.COMP_CD = G.COMP_CD
-           AND G.CUR_CD = 'USD'
-           AND G.EXCH_RTE_NOTI_CD = '01'
-           AND G.SALE_STD_DT = TO_CHAR(SYSDATE, 'YYYYMMDD')
-           AND A.CSTM_GOOS_CTG_CD != '15'
-           -- ★ 기 신고분 (1차 또는 261202 2차)
-           AND (   EXISTS (SELECT 1
-                             FROM SM_DF.PP_181783_GWANSE_EXPORT_2 TT
-                            WHERE SUBSTR(A.GOOS_CD, 2, 11) = SUBSTR(TT.GOOS_CD, 2, 11))
-                OR EXISTS (SELECT 1
-                             FROM SM_DF.PP_181783_GWANSE_EXPORT_20261202 TT
-                            WHERE SUBSTR(A.GOOS_CD, 2, 11) = SUBSTR(TT.GOOS_CD, 2, 11)))
          GROUP BY A.COMP_CD
                 , A.GOOS_TYPE_CD
                 , A.GOOS_CD
@@ -263,96 +181,82 @@ SELECT '상품' AS GOOS_GWP
 
 
 /* ==========================================================================
-   2-2) 가격변동 (CHG) — 2-1) 과 같은 변환, 원천만 1-2) 
-        + 기 신고 단가(1차·2차 중 최근)와 현재 단가가 다른 것만
+   2-2) 가격변동 (CHG) — 기 신고 템프테이블(1차 EXPORT_2 + 2차 EXPORT_20261202) 기준
+        컬럼 순서·이름은 2-1) 과 동일, 신고 항목은 신고 때 값 그대로
+        단가(미화·원화)만 오늘 값으로 다시 구해서 신고 단가와 다른 것만
+        같은 상품이 1차·2차 둘 다 있으면 2차(최근) 기준
    ========================================================================== */
 -- DROP TABLE /* [AMDF-51562] 면세PJT 오픈대상 마이그 */ TT_GOODS_EDI_CHG_261208 ;
 CREATE /* [AMDF-51562] 면세PJT 오픈대상 마이그 */ TABLE TT_GOODS_EDI_CHG_261208 AS
 SELECT '상품' AS GOOS_GWP
      , 'CHG' AS MIG_GBN                                                  -- 가격변동신고
      , TOT.COMP_CD
-     , TOT.GOOS_CD
+     , TOT.ORG_GOOS_CD AS GOOS_CD
      , 'PD' AS GUYU_CD                                                -- 면세점고유코드
-     , CASE WHEN TOT.AGIG_CD = 1 THEN DECODE(TOT.GOOS_TYPE_CD, '1', 5, 6) || SUBSTR(TOT.GOOS_CD, 2, 11)
-            ELSE TOT.GOOS_CD
-       END AS CSTM_GOOS_CD_NEW                                        -- 상품코드 (to-be 세관상품코드)
-     , SUBSTRB(   TRIM(US_OWNER.FN_MA_BRAN_NM(TOT.COMP_CD, TOT.BRAN_CD))
-               || ' ' || TRIM(REGEXP_REPLACE(REPLACE(TOT.REF_NO, '''', '`'), US_OWNER.FN_MA_PATTERN(TOT.COMP_CD, 'REF_NO'), ' '))
-               || ' ' || TRIM(REGEXP_REPLACE(REPLACE(TOT.GOOS_NM, '''', '`'), US_OWNER.FN_MA_PATTERN(TOT.COMP_CD, 'GOOS_NM'), ' '))
-             , 0, 200) AS ITEM_NM                                     -- 품명
-     , SUBSTRB(TOT.REF_NO, 0, 50) AS STDZ_CONT                       -- 규격
-     , TOT.SALE_UCST_WON_AMT                                          -- 단가(원화)
-     , TOT.EDI_GOOS_UCOS_AMT                                          -- 단가(미화)
+     , TOT.GOOS_CD AS CSTM_GOOS_CD_NEW                                -- 상품코드 (기 신고 세관상품코드)
+     , TOT.GOOS_NM AS ITEM_NM                                         -- 품명
+     , TOT.CSTM_STDZ_CONT AS STDZ_CONT                               -- 규격
+     , TRUNC(TOT.NEW_USD * TOT.TRD_STD_EXCH_RTE) AS SALE_UCST_WON_AMT -- 단가(원화) : 오늘
+     , TOT.NEW_USD AS EDI_GOOS_UCOS_AMT                               -- 단가(미화) : 오늘
      , TOT.HS_CD                                                      -- HS부호
-     , CASE WHEN TOT.AGIG_CD = 1 THEN 'W'
-            WHEN TOT.GOOS_TYPE_CD = 1 THEN 'T'
-            ELSE 'D' END AS ITEM_CLS                                  -- 물품구분
-     , CASE WHEN TOT.GOOS_TYPE_CD = '2' AND TOT.ENTE_SCAL_CLS_CD = '01' THEN 'C'
-            WHEN TOT.GOOS_TYPE_CD = '2' AND TOT.ENTE_SCAL_CLS_CD != '01' THEN 'D'
-            ELSE 'B'
-       END AS MANU_CLS                                                -- 제조구분
-     , TOT.CSTM_GOOS_CTG_CD || '99' AS GOOS_CTG                       -- 상품종류코드
+     , TOT.GOOS_TYPE_GUBUN AS ITEM_CLS                                -- 물품구분
+     , TOT.ENTE_GUBUN AS MANU_CLS                                     -- 제조구분
+     , TOT.CSTM_GOOS_CTG_CD AS GOOS_CTG                               -- 상품종류코드 (이미 ||'99')
      , TOT.BRAN_CD                                                    -- 브랜드코드
-     , SUBSTRB(TOT.BRAN_NM, 0, 200) AS BRAN_NM                        -- 브랜드명
-     , CASE WHEN TOT.CSTM_GOOS_CTG_CD = '06' AND TOT.GOOS_LGRP_CD <> '348' THEN '갑'   /* 액상담배를 제외한 나머지 담배 */
-            ELSE 'EA'                                                                   /* 수량단위값 */
-       END AS QTY_UNIT                                                -- 수량단위
-     , CASE WHEN (TOT.HS_CD = '3303001000' OR TOT.CSTM_GOOS_CTG_CD IN ('02', '05')) AND TOT.GOOS_LGRP_CD != '390' THEN 'ML'   /* 고체향수 제외한 향수/주류 */
-            WHEN (TOT.HS_CD = '3303001000' OR TOT.CSTM_GOOS_CTG_CD = '02') AND TOT.GOOS_LGRP_CD = '390' THEN 'GR'           /* 고체 향수 */
-            WHEN TOT.CSTM_GOOS_CTG_CD = '06' AND TOT.GOOS_LGRP_CD = '348' THEN 'ML'                                         /* 담배중 액상 */
-            WHEN TOT.CSTM_GOOS_CTG_CD = '06' AND TOT.GOOS_LGRP_CD != '348' THEN 'U'                                         /* 액상담배를 제외한 나머지 담배 */
-            ELSE ''
-       END AS CAPA_UNIT                                               -- 용량단위
-     , CASE WHEN TOT.CSTM_GOOS_CTG_CD IN ('02', '05', '06') THEN TO_NUMBER(TOT.GOOS_CAPA)
-            WHEN (TOT.HS_CD LIKE '2203%' OR TOT.HS_CD LIKE '2204%' OR TOT.HS_CD LIKE '2205%' OR TOT.HS_CD LIKE '2206%' OR TOT.HS_CD LIKE '2208%' OR TOT.HS_CD = '3303001000') THEN TO_NUMBER(TOT.GOOS_CAPA)
-            ELSE NULL
-       END AS CAPA                                                    -- 용량
-     , DECODE(TOT.CSTM_GOOS_CTG_CD, '05', NVL(TOT.GOOS_BOTL_CNT, 1), NULL) AS BOTL_CNT   -- 개수 (주류 미기재 건은 1)
-     , CAST(NULL AS VARCHAR2(10)) AS GWP_GRADE                        -- GWP물품등급 (CTAS 라 타입 지정)
+     , TOT.BRAN_NM                                                    -- 브랜드명
+     , TOT.UNIT_OBTE_QTY AS QTY_UNIT                                  -- 수량단위
+     , TOT.YNGRYANG AS CAPA_UNIT                                      -- 용량단위
+     , TO_NUMBER(TOT.GOOS_CAPA) AS CAPA                               -- 용량
+     , TO_NUMBER(TOT.GOOS_BOTL_CNT) AS BOTL_CNT                       -- 개수
+     , CAST(NULL AS VARCHAR2(10)) AS GWP_GRADE                        -- GWP물품등급
      , 'Y' AS USE_YN                                                  -- 사용여부
-     , CASE WHEN LENGTH(TOT.CSTM_GOOS_CD) < 12 THEN TOT.CSTM_GOOS_CD
-            WHEN TOT.AGIG_CD = 1 THEN TOT.CSTM_GOOS_CD
-            ELSE ''
-       END AS BEF_CSTM_GOOS_CD                                        -- 이전상품코드 (to-be 세관상품코드)
-     , R.EDI_GOOS_UCOS_AMT AS OLD_UCOS_AMT                            -- ★ 기 신고 단가(미화)
-     , R.SALE_UCST_WON_AMT AS OLD_WON_AMT                             -- ★ 기 신고 단가(원화)
-     , R.RPT_SRC                                                      -- ★ 1차 / 2차
-  FROM (SELECT A.*
-          FROM TT_GOODS_EDI_TMP_CHG_261208 A
-         WHERE A.HS_CD IS NOT NULL
-           -- 담배, 향수, 주류의 경우 용량이 0초과 건만 추출
-           AND (CASE WHEN A.CSTM_GOOS_CTG_CD IN ('02', '05', '06') AND NVL(A.GOOS_CAPA, 0) < 1 THEN 0
-                     ELSE 1
-                END) = 1
-           -- 주류, 향수 HS코드의 경우 용량이나 용량단위 없으면 제외
-           AND CASE WHEN (A.HS_CD LIKE '2203%' OR A.HS_CD LIKE '2204%' OR A.HS_CD LIKE '2205%' OR A.HS_CD LIKE '2206%' OR A.HS_CD LIKE '2208%' OR A.HS_CD = '3303001000')
-                         AND (A.GOOS_CAPA IS NULL OR A.GOOS_CAPA = 0) THEN 0
-                    ELSE 1 END = 1
-           AND (CASE WHEN A.HS_CD = '3303001000' AND A.CSTM_GOOS_CTG_CD != '02' THEN 0
-                     ELSE 1 END) = 1
-           AND A.EDI_GOOS_UCOS_AMT > 0                                -- 단가 0인 경우 제외
-           -- 삭제된 HS코드 (12/1 제외 처리된 테이블 그대로)
-           AND NOT EXISTS (SELECT 1
-                             FROM SM_DF.PP_181783_GWANSE_DEL_HSCD_261201 T
-                            WHERE (CASE WHEN A.AGIG_CD = 1 THEN DECODE(A.GOOS_TYPE_CD, '1', 5, 6) || SUBSTR(A.GOOS_CD, 2, 11)
-                                        ELSE A.GOOS_CD
-                                   END) = T.GOOS_CD)
+     , TOT.BEF_CSTM_GOOS_CD                                           -- 이전상품코드
+     , TOT.EDI_GOOS_UCOS_AMT AS OLD_UCOS_AMT                          -- 기 신고 단가(미화)
+     , TOT.SALE_UCST_WON_AMT AS OLD_WON_AMT                           -- 기 신고 단가(원화)
+     , TOT.RPT_SRC                                                    -- 1차 / 2차
+  FROM (SELECT R.*
+             , A.COMP_CD
+             , A.GOOS_CD AS ORG_GOOS_CD
+             , US_OWNER.FN_MA_GOOS_SDT_UCST(A.COMP_CD
+                                          , (SELECT MIN(F.STOR_CD)
+                                               FROM MA0044I F
+                                              WHERE F.COMP_CD = A.COMP_CD
+                                                AND F.GOOS_CD = A.GOOS_CD
+                                                AND F.STOR_CD IN ('05', '15', '17'))
+                                          , A.GOOS_CD, TO_CHAR(SYSDATE, 'YYYYMMDD'), 'Y', 'SALE_UCST_DOLR_AMT') AS NEW_USD
+             , G.TRD_STD_EXCH_RTE
+          FROM (-- 기 신고 템프테이블 : 1차 + 2차, 같은 상품이면 2차(최근)
+                SELECT *
+                  FROM (SELECT Z.*
+                             , ROW_NUMBER() OVER (PARTITION BY SUBSTR(Z.GOOS_CD, 2, 11) ORDER BY Z.RPT_SRC DESC) AS RN
+                          FROM (SELECT '1차' AS RPT_SRC
+                                     , GOOS_CD, GOOS_NM, CSTM_STDZ_CONT, SALE_UCST_WON_AMT, EDI_GOOS_UCOS_AMT, HS_CD
+                                     , GOOS_TYPE_GUBUN, ENTE_GUBUN, CSTM_GOOS_CTG_CD, BRAN_CD, BRAN_NM, UNIT_OBTE_QTY, YNGRYANG
+                                     , GOOS_CAPA, GOOS_BOTL_CNT, BEF_CSTM_GOOS_CD
+                                  FROM SM_DF.PP_181783_GWANSE_EXPORT_2
+                                UNION ALL
+                                SELECT '2차' AS RPT_SRC
+                                     , GOOS_CD, GOOS_NM, CSTM_STDZ_CONT, SALE_UCST_WON_AMT, EDI_GOOS_UCOS_AMT, HS_CD
+                                     , GOOS_TYPE_GUBUN, ENTE_GUBUN, CSTM_GOOS_CTG_CD, BRAN_CD, BRAN_NM, UNIT_OBTE_QTY, YNGRYANG
+                                     , GOOS_CAPA, GOOS_BOTL_CNT, BEF_CSTM_GOOS_CD
+                                  FROM SM_DF.PP_181783_GWANSE_EXPORT_20261202
+                               ) Z
+                       )
+                 WHERE RN = 1
+               ) R
+             , MA0040C A
+             , MA0140I G
+         WHERE A.COMP_CD = '01'
+           AND SUBSTR(A.GOOS_CD, 2, 11) = SUBSTR(R.GOOS_CD, 2, 11)
+           AND (   SUBSTR(R.GOOS_CD, 1, 1) = SUBSTR(A.GOOS_CD, 1, 1)                     -- 일반 코드
+                OR SUBSTR(R.GOOS_CD, 1, 1) = DECODE(A.GOOS_TYPE_CD, '1', '5', '6'))      -- W 코드 (5/6)
+           AND G.COMP_CD = A.COMP_CD
+           AND G.CUR_CD = 'USD'
+           AND G.EXCH_RTE_NOTI_CD = '01'
+           AND G.SALE_STD_DT = TO_CHAR(SYSDATE, 'YYYYMMDD')
        ) TOT
-     , (-- ★ 기 신고 단가 : 1차 + 2차, 같은 상품이면 2차(최근)
-        SELECT *
-          FROM (SELECT Z.*
-                     , ROW_NUMBER() OVER (PARTITION BY SUBSTR(Z.GOOS_CD, 2, 11) ORDER BY Z.RPT_SRC DESC) AS RN
-                  FROM (SELECT '1차' AS RPT_SRC, GOOS_CD, EDI_GOOS_UCOS_AMT, SALE_UCST_WON_AMT
-                          FROM SM_DF.PP_181783_GWANSE_EXPORT_2
-                        UNION ALL
-                        SELECT '2차' AS RPT_SRC, GOOS_CD, EDI_GOOS_UCOS_AMT, SALE_UCST_WON_AMT
-                          FROM SM_DF.PP_181783_GWANSE_EXPORT_20261202
-                       ) Z
-               )
-         WHERE RN = 1
-       ) R
- WHERE SUBSTR(TOT.GOOS_CD, 2, 11) = SUBSTR(R.GOOS_CD, 2, 11)
-   AND TOT.EDI_GOOS_UCOS_AMT <> TO_NUMBER(R.EDI_GOOS_UCOS_AMT)          -- ★ 가격 바뀐 것만
+ WHERE NVL(TOT.NEW_USD, 0) > 0                                        -- 단가 0인 경우 제외
+   AND TOT.NEW_USD <> TO_NUMBER(TOT.EDI_GOOS_UCOS_AMT)                -- 가격 바뀐 것만
 ;
 
 
