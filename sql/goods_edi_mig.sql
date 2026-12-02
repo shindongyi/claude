@@ -185,6 +185,9 @@ SELECT '상품' AS GOOS_GWP
         컬럼 순서·이름은 2-1) 과 동일, 신고 항목은 신고 때 값 그대로
         운영 배치 CUR_GOODS 조건(MA0045H 가격변경 이력)을 신고일 다음날~오늘로 적용
         단가(미화·원화)는 오늘 값 (신고 단가와 비교 안 함 — 운영 배치와 같은 기준)
+        대표점 = 프로시저 G1·H·I 의 MIN(STOR_CD) : 본점 계약 있으면 본점, 없으면 T1(15) → T2(17)
+          A) 본점 계약 有 : 본점 가격변경만 신고 (공항점만 바뀐 건 전송 없음)
+          B) 본점 계약 無 : 공항점 가격변경 시 재신고 (T1·T2 동시면 T1)
         같은 상품이 1차·2차 둘 다 있으면 2차(최근) 기준
    ========================================================================== */
 -- DROP TABLE /* [AMDF-51562] 면세PJT 오픈대상 마이그 */ TT_GOODS_EDI_CHG_261208 ;
@@ -219,7 +222,7 @@ SELECT '상품' AS GOOS_GWP
              , A.COMP_CD
              , A.GOOS_CD AS ORG_GOOS_CD
              , US_OWNER.FN_MA_GOOS_SDT_UCST(A.COMP_CD
-                                          , (SELECT MIN(I.STOR_CD)                         -- ★ 프로시저와 같은 G1·H·I + 가격변경 난 점만
+                                          , (SELECT MIN(I.STOR_CD)                         -- ★ 대표점 : 프로시저와 같은 G1·H·I 의 MIN (본점 → T1 → T2)
                                                FROM MA0044I G1                             /* 점별상품 */
                                                   , MA0031L H                              /* 브랜드계약정보 */
                                                   , MA8059C I                              /* 유효점 체크 */
@@ -231,14 +234,7 @@ SELECT '상품' AS GOOS_GWP
                                                 AND TO_CHAR(SYSDATE, 'YYYYMMDD') BETWEEN H.CNTR_ST_DT AND H.CNTR_END_DT
                                                 AND H.COMP_CD = I.COMP_CD
                                                 AND H.STOR_CD = I.STOR_CD
-                                                AND TO_CHAR(SYSDATE, 'YYYYMMDD') BETWEEN I.ST_DT AND I.END_DT
-                                                AND EXISTS (SELECT 1                       /* 유효한 점에 가격변경 발생했는지 체크 */
-                                                              FROM MA0045H T
-                                                             WHERE T.COMP_CD = G1.COMP_CD
-                                                               AND T.STOR_CD = G1.STOR_CD
-                                                               AND T.GOOS_CD = G1.GOOS_CD
-                                                               AND T.ST_DT > DECODE(R.RPT_SRC, '2차', '20261202', '20261201')
-                                                               AND T.ST_DT <= TO_CHAR(SYSDATE, 'YYYYMMDD')))
+                                                AND TO_CHAR(SYSDATE, 'YYYYMMDD') BETWEEN I.ST_DT AND I.END_DT)
                                           , A.GOOS_CD, TO_CHAR(SYSDATE, 'YYYYMMDD'), 'Y', 'SALE_UCST_DOLR_AMT') AS NEW_USD
              , G.TRD_STD_EXCH_RTE
           FROM (-- 기 신고 템프테이블 : 1차 + 2차, 같은 상품이면 2차(최근)
@@ -280,6 +276,21 @@ SELECT '상품' AS GOOS_GWP
                           AND H.ST_DT > DECODE(R.RPT_SRC, '2차', '20261202', '20261201')   -- ※ 1차 신고일 확인
                           AND H.ST_DT <= TO_CHAR(SYSDATE, 'YYYYMMDD')
                           AND H.PRIC_CHG_RESN_CD IS NOT NULL
+                          -- ★ 대표점에서 가격변경 난 것만 (본점 계약 있으면 본점, 없으면 T1 → T2)
+                          --   본점 계약 있는데 공항점만 바뀐 건 → 전송 없음
+                          AND H.STOR_CD = (SELECT MIN(I.STOR_CD)
+                                             FROM MA0044I G1
+                                                , MA0031L C
+                                                , MA8059C I
+                                            WHERE G1.COMP_CD = A.COMP_CD
+                                              AND G1.GOOS_CD = A.GOOS_CD
+                                              AND G1.COMP_CD = C.COMP_CD
+                                              AND G1.STOR_CD = C.STOR_CD
+                                              AND C.BRAN_CD = A.BRAN_CD
+                                              AND TO_CHAR(SYSDATE, 'YYYYMMDD') BETWEEN C.CNTR_ST_DT AND C.CNTR_END_DT
+                                              AND C.COMP_CD = I.COMP_CD
+                                              AND C.STOR_CD = I.STOR_CD
+                                              AND TO_CHAR(SYSDATE, 'YYYYMMDD') BETWEEN I.ST_DT AND I.END_DT)
                           AND EXISTS (SELECT 1
                                         FROM MA0045H X
                                        WHERE X.COMP_CD = H.COMP_CD
