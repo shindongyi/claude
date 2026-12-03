@@ -16,7 +16,7 @@
 
    [금액 — 판매신고(SA0107M/D) 적재 쿼리와 동일]
             실단가 = 순매출 / (수량 × 입수),  순매출 = 실판매금액 - (오프라인 + 온라인 결제할인)
-            미화·원화 모두 FN_IF_CSTM_DMPT_CAL(…, 2, 'T'),  상품코드 '3' 으로 시작 → 0
+            미화·원화 모두 FN_IF_CSTM_DMPT_CAL(…, 2, 'T'),  GWP 는 별도 블록에서 0
             물품구분 = 환급여부(REFU_OBRK_YN), 제조구분 = 상품구분 + 브랜드 기업규모, 정상/할인 = 할인금액
 
    [구조 — 통물(step2) 최종 쿼리와 같은 형태]
@@ -316,14 +316,11 @@ DTL AS (
          , B.BRAN_NM || ' ' || M.REF_NO || ' ' || M.GOOS_NM AS ITEM_NAME
          , ABS(A.QTY) AS ITEM_QTY
            -- ★ 금액 : 판매신고(SA0107D) 쿼리와 동일. 순매출 = 실판매금액 - (오프라인 + 온라인 결제할인)
-         , CASE WHEN SUBSTR(A.GOOS_CD, 1, 1) = '3' THEN 0
-                WHEN NVL(A.QTY, 0) * NVL(M.UNIT_OBTE_QTY, 1) = 0 THEN 0
+         , CASE WHEN NVL(A.QTY, 0) * NVL(M.UNIT_OBTE_QTY, 1) = 0 THEN 0
                 ELSE US_OWNER.FN_IF_CSTM_DMPT_CAL((ABS(A.NET_SELL_DOLR_AMT) - (ABS(NVL(A.OFLN_SETT_DC_DOLR_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_DOLR_AMT, 0))))
                                                 / (ABS(A.QTY) * NVL(M.UNIT_OBTE_QTY, 1)), 2, 'T')
            END AS ITEM_COST                                                          -- 실단가(미화) = 순매출 / (수량 × 입수)
-         , CASE WHEN SUBSTR(A.GOOS_CD, 1, 1) = '3' THEN 0
-                ELSE US_OWNER.FN_IF_CSTM_DMPT_CAL(ABS(A.NET_SELL_DOLR_AMT) - (ABS(NVL(A.OFLN_SETT_DC_DOLR_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_DOLR_AMT, 0))), 2, 'T')
-           END AS ITEM_AMOUNT                                                        -- 순매출(미화)
+         , US_OWNER.FN_IF_CSTM_DMPT_CAL(ABS(A.NET_SELL_DOLR_AMT) - (ABS(NVL(A.OFLN_SETT_DC_DOLR_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_DOLR_AMT, 0))), 2, 'T') AS ITEM_AMOUNT   -- 순매출(미화)
          , CASE WHEN M.GOOS_TYPE_CD = '1' THEN 'B'
                 ELSE (CASE WHEN B.ENTE_SCAL_CLS_CD = '01' THEN 'C'
                            ELSE 'D'
@@ -331,17 +328,12 @@ DTL AS (
            END AS MAKE_TYPE                                                          -- ★ SA0107D 동일
          , CASE WHEN NVL(A.DC_DOLR_AMT, 0) = 0 THEN '1'
                 ELSE '2' END AS EVENT_TYPE_CODE                                      -- ★ 할인금액으로 판단 (SA0107D 동일)
-         , CASE WHEN SUBSTR(A.GOOS_CD, 1, 1) = '3' THEN 0
-                WHEN NVL(A.QTY, 0) * NVL(M.UNIT_OBTE_QTY, 1) = 0 THEN 0
+         , CASE WHEN NVL(A.QTY, 0) * NVL(M.UNIT_OBTE_QTY, 1) = 0 THEN 0
                 ELSE US_OWNER.FN_IF_CSTM_DMPT_CAL((ABS(A.NET_SELL_WON_AMT) - (ABS(NVL(A.OFLN_SETT_DC_WON_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_WON_AMT, 0))))
                                                 / (ABS(A.QTY) * NVL(M.UNIT_OBTE_QTY, 1)), 2, 'T')
            END AS ITEM_COST_KRW                                                      -- 실단가(원화)
-         , CASE WHEN SUBSTR(A.GOOS_CD, 1, 1) = '3' THEN 0
-                ELSE US_OWNER.FN_IF_CSTM_DMPT_CAL(ABS(A.TOT_SALE_DOLR_AMT) - (ABS(NVL(A.OFLN_SETT_DC_DOLR_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_DOLR_AMT, 0))), 2, 'T')
-           END AS NORM_UNIT_PRICE_USD                                                -- 정상(미화) = 총매출 - 결제할인  ※ 수량 나누기 여부 확인
-         , CASE WHEN SUBSTR(A.GOOS_CD, 1, 1) = '3' THEN 0
-                ELSE US_OWNER.FN_IF_CSTM_DMPT_CAL(ABS(A.TOT_SALE_WON_AMT) - (ABS(NVL(A.OFLN_SETT_DC_WON_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_WON_AMT, 0))), 2, 'T')
-           END AS NORM_UNIT_PRICE_KRW                                                -- 정상(원화)
+         , US_OWNER.FN_IF_CSTM_DMPT_CAL(ABS(A.TOT_SALE_DOLR_AMT) - (ABS(NVL(A.OFLN_SETT_DC_DOLR_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_DOLR_AMT, 0))), 2, 'T') AS NORM_UNIT_PRICE_USD   -- 정상(미화) = 총매출 - 결제할인  ※ 수량 나누기 여부 확인
+         , US_OWNER.FN_IF_CSTM_DMPT_CAL(ABS(A.TOT_SALE_WON_AMT) - (ABS(NVL(A.OFLN_SETT_DC_WON_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_WON_AMT, 0))), 2, 'T') AS NORM_UNIT_PRICE_KRW   -- 정상(원화)
          , CASE WHEN M.CSTM_GOOS_CTG_CD IN ('02', '05') AND M.GOOS_LGRP_CD <> '390' THEN V.GOOS_CAPA || ''   /* 고체형수 제외한 향수/주류 */
                 WHEN M.CSTM_GOOS_CTG_CD = '02' AND M.GOOS_LGRP_CD = '390' THEN V.GOOS_CAPA || ''            /* 고체 향수 */
                 WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD = '348' THEN V.GOOS_CAPA || ''            /* 담배류 액상 */
@@ -622,14 +614,11 @@ DECLARE
              , B.BRAN_NM || ' ' || M.REF_NO || ' ' || M.GOOS_NM AS ITEM_NAME
              , ABS(A.QTY) AS ITEM_QTY
                -- ★ 금액 : 판매신고(SA0107D) 쿼리와 동일. 순매출 = 실판매금액 - (오프라인 + 온라인 결제할인)
-             , CASE WHEN SUBSTR(A.GOOS_CD, 1, 1) = '3' THEN 0
-                    WHEN NVL(A.QTY, 0) * NVL(M.UNIT_OBTE_QTY, 1) = 0 THEN 0
+             , CASE WHEN NVL(A.QTY, 0) * NVL(M.UNIT_OBTE_QTY, 1) = 0 THEN 0
                     ELSE US_OWNER.FN_IF_CSTM_DMPT_CAL((ABS(A.NET_SELL_DOLR_AMT) - (ABS(NVL(A.OFLN_SETT_DC_DOLR_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_DOLR_AMT, 0))))
                                                     / (ABS(A.QTY) * NVL(M.UNIT_OBTE_QTY, 1)), 2, 'T')
                END AS ITEM_COST                                                          -- 실단가(미화) = 순매출 / (수량 × 입수)
-             , CASE WHEN SUBSTR(A.GOOS_CD, 1, 1) = '3' THEN 0
-                    ELSE US_OWNER.FN_IF_CSTM_DMPT_CAL(ABS(A.NET_SELL_DOLR_AMT) - (ABS(NVL(A.OFLN_SETT_DC_DOLR_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_DOLR_AMT, 0))), 2, 'T')
-               END AS ITEM_AMOUNT                                                        -- 순매출(미화)
+             , US_OWNER.FN_IF_CSTM_DMPT_CAL(ABS(A.NET_SELL_DOLR_AMT) - (ABS(NVL(A.OFLN_SETT_DC_DOLR_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_DOLR_AMT, 0))), 2, 'T') AS ITEM_AMOUNT   -- 순매출(미화)
              , CASE WHEN M.GOOS_TYPE_CD = '1' THEN 'B'
                     ELSE (CASE WHEN B.ENTE_SCAL_CLS_CD = '01' THEN 'C'
                                ELSE 'D'
@@ -637,17 +626,12 @@ DECLARE
                END AS MAKE_TYPE                                                          -- ★ SA0107D 동일
              , CASE WHEN NVL(A.DC_DOLR_AMT, 0) = 0 THEN '1'
                     ELSE '2' END AS EVENT_TYPE_CODE                                      -- ★ 할인금액으로 판단 (SA0107D 동일)
-             , CASE WHEN SUBSTR(A.GOOS_CD, 1, 1) = '3' THEN 0
-                    WHEN NVL(A.QTY, 0) * NVL(M.UNIT_OBTE_QTY, 1) = 0 THEN 0
+             , CASE WHEN NVL(A.QTY, 0) * NVL(M.UNIT_OBTE_QTY, 1) = 0 THEN 0
                     ELSE US_OWNER.FN_IF_CSTM_DMPT_CAL((ABS(A.NET_SELL_WON_AMT) - (ABS(NVL(A.OFLN_SETT_DC_WON_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_WON_AMT, 0))))
                                                     / (ABS(A.QTY) * NVL(M.UNIT_OBTE_QTY, 1)), 2, 'T')
                END AS ITEM_COST_KRW                                                      -- 실단가(원화)
-             , CASE WHEN SUBSTR(A.GOOS_CD, 1, 1) = '3' THEN 0
-                    ELSE US_OWNER.FN_IF_CSTM_DMPT_CAL(ABS(A.TOT_SALE_DOLR_AMT) - (ABS(NVL(A.OFLN_SETT_DC_DOLR_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_DOLR_AMT, 0))), 2, 'T')
-               END AS NORM_UNIT_PRICE_USD                                                -- 정상(미화) = 총매출 - 결제할인  ※ 수량 나누기 여부 확인
-             , CASE WHEN SUBSTR(A.GOOS_CD, 1, 1) = '3' THEN 0
-                    ELSE US_OWNER.FN_IF_CSTM_DMPT_CAL(ABS(A.TOT_SALE_WON_AMT) - (ABS(NVL(A.OFLN_SETT_DC_WON_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_WON_AMT, 0))), 2, 'T')
-               END AS NORM_UNIT_PRICE_KRW                                                -- 정상(원화)
+             , US_OWNER.FN_IF_CSTM_DMPT_CAL(ABS(A.TOT_SALE_DOLR_AMT) - (ABS(NVL(A.OFLN_SETT_DC_DOLR_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_DOLR_AMT, 0))), 2, 'T') AS NORM_UNIT_PRICE_USD   -- 정상(미화) = 총매출 - 결제할인  ※ 수량 나누기 여부 확인
+             , US_OWNER.FN_IF_CSTM_DMPT_CAL(ABS(A.TOT_SALE_WON_AMT) - (ABS(NVL(A.OFLN_SETT_DC_WON_AMT, 0)) + ABS(NVL(A.ONLN_SETT_DC_WON_AMT, 0))), 2, 'T') AS NORM_UNIT_PRICE_KRW   -- 정상(원화)
              , CASE WHEN M.CSTM_GOOS_CTG_CD IN ('02', '05') AND M.GOOS_LGRP_CD <> '390' THEN V.GOOS_CAPA || ''   /* 고체형수 제외한 향수/주류 */
                     WHEN M.CSTM_GOOS_CTG_CD = '02' AND M.GOOS_LGRP_CD = '390' THEN V.GOOS_CAPA || ''            /* 고체 향수 */
                     WHEN M.CSTM_GOOS_CTG_CD = '06' AND M.GOOS_LGRP_CD = '348' THEN V.GOOS_CAPA || ''            /* 담배류 액상 */
