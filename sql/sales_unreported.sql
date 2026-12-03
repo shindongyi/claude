@@ -314,7 +314,6 @@ DTL AS (
          , M.HS_CD AS HS_CODE
          , A.NEW_CSTM_GOOS_CD AS ITEM_CODE
          , B.BRAN_NM || ' ' || M.REF_NO || ' ' || M.GOOS_NM AS ITEM_NAME
-         , US_OWNER.FN_IF_CSTM_STDZ_CONT(A.NEW_CSTM_GOOS_CD) AS ITEM_NORM            -- ★ 세관상품코드 기준 (SA0107D 동일)
          , ABS(A.QTY) AS ITEM_QTY
            -- ★ 금액 : 판매신고(SA0107D) 쿼리와 동일. 순매출 = 실판매금액 - (오프라인 + 온라인 결제할인)
          , CASE WHEN SUBSTR(A.GOOS_CD, 1, 1) = '3' THEN 0
@@ -384,7 +383,6 @@ DTL AS (
          , WP.HS_CD AS HS_CODE
          , A.GOOS_CD AS ITEM_CODE
          , WP.CSTM_GOOS_NM AS ITEM_NAME
-         , WP.STDZ_CONT AS ITEM_NORM
          , A.QTY AS ITEM_QTY
          , 0 AS ITEM_COST
          , 0 AS ITEM_AMOUNT
@@ -454,7 +452,7 @@ SELECT
      , D.HS_CODE
      , D.ITEM_CODE
      , D.ITEM_NAME
-     , D.ITEM_NORM
+     , US_OWNER.FN_IF_CSTM_STDZ_CONT(D.ITEM_CODE) AS ITEM_NORM            -- 규격 : 세관상품코드 기준 (SA0107D 동일)
      , D.ITEM_QTY
      , D.ITEM_COST
      , D.ITEM_AMOUNT
@@ -622,7 +620,6 @@ DECLARE
              , M.HS_CD AS HS_CODE
              , A.NEW_CSTM_GOOS_CD AS ITEM_CODE
              , B.BRAN_NM || ' ' || M.REF_NO || ' ' || M.GOOS_NM AS ITEM_NAME
-             , US_OWNER.FN_IF_CSTM_STDZ_CONT(A.NEW_CSTM_GOOS_CD) AS ITEM_NORM            -- ★ 세관상품코드 기준 (SA0107D 동일)
              , ABS(A.QTY) AS ITEM_QTY
                -- ★ 금액 : 판매신고(SA0107D) 쿼리와 동일. 순매출 = 실판매금액 - (오프라인 + 온라인 결제할인)
              , CASE WHEN SUBSTR(A.GOOS_CD, 1, 1) = '3' THEN 0
@@ -692,7 +689,6 @@ DECLARE
              , WP.HS_CD AS HS_CODE
              , A.GOOS_CD AS ITEM_CODE
              , WP.CSTM_GOOS_NM AS ITEM_NAME
-             , WP.STDZ_CONT AS ITEM_NORM
              , A.QTY AS ITEM_QTY
              , 0 AS ITEM_COST
              , 0 AS ITEM_AMOUNT
@@ -762,7 +758,7 @@ DECLARE
          , D.HS_CODE
          , D.ITEM_CODE
          , D.ITEM_NAME
-         , D.ITEM_NORM
+         , US_OWNER.FN_IF_CSTM_STDZ_CONT(D.ITEM_CODE) AS ITEM_NORM            -- 규격 : 세관상품코드 기준 (SA0107D 동일)
          , D.ITEM_QTY
          , D.ITEM_COST
          , D.ITEM_AMOUNT
