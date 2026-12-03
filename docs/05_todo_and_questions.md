@@ -166,6 +166,7 @@ SELECT COUNT(DISTINCT A.BILL_NO) LATE_CNCL_BILLS
 |---|---|
 | Q30 | BO0101L(PK COMP_CD+STOR_CD+BILL_NO) 에서 "신고 확정" 기준이 `DELV_EDI_RPT_YN`(인도EDI신고여부) 맞는지 |
 | Q31 | ✅ "인도장 다녀온 건" = `BO0101H` 에 `GOOS_LOC_CLS_CD = '31'` 이력 있음 (확정) |
+| Q32-1 | 판매미신고 금액: SA0107D 기준 반영. ITEM_QTY 를 수량×입수로 해야 하는지(실단가는 수량×입수로 나눔), 정상단가(NORM_UNIT_PRICE)가 수량으로 나눈 값인지 |
 | Q32 | 인천 전용 배치: 전일 21시~당일 6시 매출의 신고일자가 12/1 로 나가는지 |
 
 ### B-8. 상품·GWP 물품신고 마이그 — 12/8 오픈 (IFMA05M, `sql/goods_edi_mig.sql`)
