@@ -1,17 +1,14 @@
 /* ==========================================================================
    판매미신고 마이그 — 판매(정정)신고서 SR_Sales_H / SR_Sales_D
    --------------------------------------------------------------------------
-   [요구사항 — 2026-12-01 고객 정리]
-   배경   : 12/1 오픈 시 이전에 인도된 분은 판매신고를 안 했었음
-            → 판매취소 때 반입신고(판매취소 EDI = 물품반입신고)를 하려면 교환권번호가 들어가야 함
-            → 판매취소 EDI 에서 판매정정신고가 늦게 나가는 문제
-   본점   : 매출·판매취소가 확정되지 않은 모든 교환권을 판매신고 마이그 대상으로
-            빌상태   01 면장등록 / 02 면장확정
-            상품위치 01 점포 / 02 통물 / 11 점미래보세 / 12 통물미래보세
-            BO0101L 조인해서 신고 확정 안 된 것만
-            단, 인도장 다녀온 건은 판매 마이그 안 함
-            당일 출국 건 우선순위 높음 : 당일(신고일) 출국 1 → 이후 출국 2 → 출국일 지남·없음 3
+   [요구사항 — 고객 정정 (12/8 오픈)]
+   대상   : 본점 / 온라인 포함
+            판매취소가 확정되지 않은 모든 교환권 (빌상태·상품위치 조건 없음)
+            단, 5KM C(인도장운송)·N(재보세운송)·Q(국제우편) 운송신고(G1)가 한 번이라도 있었던 건 제외
+                현장인도 교환권 제외
             상품 + GWP 모두 포함
+   우선순위 : 1 DLI E 인도장 운송신고가 있는 교환권
+              2 출국일 20261208 / 3 20261209 / 4 20261210 / 5 그 외
    인천   : 마이그 아님. 전일 21시~당일 6시 매출을 배치로 돌리면 12/1 일자로 나가는지 확인 → 전용 배치
 
    [금액 — 판매신고(SA0107M/D) 적재 쿼리와 동일]
@@ -34,16 +31,17 @@
 
 /* ==========================================================================
    0) 대상 교환권 TT_SALE_BILL
-      - 날짜는 리터럴 (CTAS 에 바인드변수 X)  기준일 20261130 / 신고일 20261201
-      - BO0101L (빌 1건 1행, PK COMP_CD+STOR_CD+BILL_NO) 조인
-        신고확정 = DELV_EDI_RPT_YN ※ 기준 컬럼 고객 확인
-      - 인도장 다녀옴 = 빌 이력 BO0101H 에 GOOS_LOC_CLS_CD '31'(인도장) 있음 → 제외
+      - 날짜는 리터럴 (CTAS 에 바인드변수 X)  기준일 20261207 / 신고일 20261208
+      - 운송신고 : BO0110M(보세운송) × BO0110D(빌) × IFWM11M(EDI)  EDI_DOC_CLS_CD + CSTM_RPT_CLS_CD
+      - 현장인도 : BO0101L.CUST_DELV_CLS_CD (BO, BO031) ※ 현장인도 코드값 확인 후 수정
+        SELECT * FROM MA0151D WHERE COMP_CD = '01' AND WRK_MDUL_CD = 'BO' AND COMM_CTG_CD = 'BO031';
    ========================================================================== */
 -- DROP TABLE TT_SALE_BILL PURGE;
 CREATE TABLE TT_SALE_BILL AS
 WITH
 BOND AS (
-    SELECT '05' AS STOR_CD, '본점'   AS STOR_NM, '01022006' AS BOND_GRN_CD FROM DUAL
+    SELECT '05' AS STOR_CD, '본점'   AS STOR_NM, '01022006' AS BOND_GRN_CD FROM DUAL UNION ALL
+    SELECT '06' AS STOR_CD, '온라인(본점)' AS STOR_NM, '01022006' AS BOND_GRN_CD FROM DUAL     -- ★ 온라인 포함 ※ 온라인 점코드·보세구역 확인
 --  UNION ALL
 --  SELECT '15' AS STOR_CD, 'T1-DF4' AS STOR_NM, '04021040' AS BOND_GRN_CD FROM DUAL UNION ALL   -- 인천 : 마이그 대상 아님 (전용 배치)
 --  SELECT '17' AS STOR_CD, 'T2-DF4' AS STOR_NM, '04021041' AS BOND_GRN_CD FROM DUAL
@@ -72,9 +70,25 @@ SELECT /*+ FULL(A) PARALLEL(A 4) */
      , A.SALE_CRS_CLS_CD
      , A.NET_SELL_DOLR_AMT
      , B.BOND_GRN_CD
-     , CASE WHEN A.DPAT_DT = '20261201' THEN 1                           -- 당일 출국
-            WHEN A.DPAT_DT > '20261201' THEN 2                           -- 이후 출국
-            ELSE 3 END AS PRIORITY                                       -- 지남·없음
+     , BL.CUST_DELV_CLS_CD                                               -- 고객인도구분 (검토용)
+     , CASE WHEN EXISTS (SELECT 1                                        -- ★ 1 : DLI E 인도장 운송신고 있는 교환권
+                           FROM BO0110M BM
+                              , BO0110D BD
+                              , IFWM11M IM
+                          WHERE BM.COMP_CD           = BD.COMP_CD
+                            AND BM.STOR_CD           = BD.STOR_CD
+                            AND BM.BOND_TRAN_MNGE_NO = BD.BOND_TRAN_MNGE_NO
+                            AND BM.COMP_CD           = IM.COMP_CD
+                            AND BM.EDI_RPT_NO        = IM.EDI_RPT_NO
+                            AND IM.EDI_DOC_CLS_CD    = 'DLI'
+                            AND IM.CSTM_RPT_CLS_CD   = 'E'
+                            AND BD.COMP_CD           = A.COMP_CD
+                            AND BD.STOR_CD           = A.STOR_CD
+                            AND BD.BILL_NO           = A.BILL_NO)    THEN 1
+            WHEN A.DPAT_DT = '20261208'                                   THEN 2
+            WHEN A.DPAT_DT = '20261209'                                   THEN 3
+            WHEN A.DPAT_DT = '20261210'                                   THEN 4
+            ELSE 5 END AS PRIORITY
   FROM SA0100M A
      , BO0101L BL
      , BOND B
@@ -84,11 +98,12 @@ SELECT /*+ FULL(A) PARALLEL(A 4) */
    AND A.COMP_CD          = '01'
    AND A.STOR_CD          = B.STOR_CD                                  -- 점 → 보세구역 (BOND 에 있는 점만)
    AND A.SALE_TYPE_CD     = '1'
-   AND A.SALE_DT         <= '20261130'
-   AND A.BILL_PROC_CLS_CD IN ('01', '02')                                -- 면장등록 / 면장확정
-   AND A.GOOS_LOC_CLS_CD  IN ('01', '02', '11', '12')                    -- 점포 / 통물 / 점미래보세 / 통물미래보세
-   AND NVL(BL.DELV_EDI_RPT_YN, 'N') = 'N'                                -- 신고 확정 안 된 것 ※ 기준 컬럼 확인
+   AND A.SALE_DT         <= '20261207'                                   -- ※ 기준일 (오픈 전날)
+-- AND A.BILL_PROC_CLS_CD IN ('01', '02')                                -- (뺌) 빌상태 조건 없음
+-- AND A.GOOS_LOC_CLS_CD  IN ('01', '02', '11', '12')                    -- (뺌) 상품위치 조건 없음
+-- AND NVL(BL.DELV_EDI_RPT_YN, 'N') = 'N'                                -- (뺌) 운송신고 조건으로 대체
    AND NVL(BL.PUR_CNCL_YN, 'N') = 'N'                                    -- 구매취소 아닌 것
+   AND NVL(BL.CUST_DELV_CLS_CD, '*') <> 'X'                              -- ★ 현장인도 제외 ※ 'X' → BO031 현장인도 코드로 수정
    -- 판매취소 아닌 것
    AND NOT EXISTS (SELECT 1
                      FROM SA0100M E
@@ -96,18 +111,27 @@ SELECT /*+ FULL(A) PARALLEL(A 4) */
                       AND E.STOR_CD       = A.STOR_CD
                       AND E.BILL_NO       = A.BILL_NO
                       AND E.SALE_TYPE_CD != A.SALE_TYPE_CD
-                      AND E.SALE_DT      <= '20261130')
-   -- 인도장 안 다녀온 것 (빌 이력에 상품위치 31 인도장 없음)
+                      AND E.SALE_DT      <= '20261207')
+   -- ★ 5KM C(인도장운송)·N(재보세운송)·Q(국제우편) 운송신고(G1) 한 번이라도 있었던 건 제외
    AND NOT EXISTS (SELECT 1
-                     FROM BO0101H HS
-                    WHERE HS.COMP_CD         = A.COMP_CD
-                      AND HS.STOR_CD         = A.STOR_CD
-                      AND HS.BILL_NO         = A.BILL_NO
-                      AND HS.GOOS_LOC_CLS_CD = '31');
+                     FROM BO0110M BM
+                        , BO0110D BD
+                        , IFWM11M IM
+                    WHERE BM.COMP_CD           = BD.COMP_CD
+                      AND BM.STOR_CD           = BD.STOR_CD
+                      AND BM.BOND_TRAN_MNGE_NO = BD.BOND_TRAN_MNGE_NO
+                      AND BM.COMP_CD           = IM.COMP_CD
+                      AND BM.EDI_RPT_NO        = IM.EDI_RPT_NO
+                      AND IM.EDI_DOC_CLS_CD    = '5KM'
+                      AND IM.CSTM_RPT_CLS_CD  IN ('C', 'N', 'Q')
+                      AND IM.EDI_DOC_STAT_CD   = 'G1'
+                      AND BD.COMP_CD           = A.COMP_CD
+                      AND BD.STOR_CD           = A.STOR_CD
+                      AND BD.BILL_NO           = A.BILL_NO);
 
 CREATE INDEX TT_SALE_BILL_IX1 ON TT_SALE_BILL (COMP_CD, STOR_CD, SALE_DT, POS_NO, RCPT_NO);
 
--- 건수 확인 (우선순위 × 빌상태 × 상품위치)
+-- 건수 확인 (점 × 우선순위 × 빌상태 × 상품위치 × 출고코너)
 SELECT STOR_NM
      , PRIORITY
      , BILL_PROC_CLS_CD
@@ -490,7 +514,7 @@ SELECT
 DECLARE
     V_DRY_RUN     VARCHAR2(1)  := 'Y';            -- Y: 끝나고 ROLLBACK (채번분 제외) / N: 반영
     V_REGR_ID     VARCHAR2(10) := 'MIG';          -- 채번 등록자 (확인)
-    V_DECL_DT     VARCHAR2(8)  := '20261201';     -- 신고일자 (Header 4번)
+    V_DECL_DT     VARCHAR2(8)  := '20261208';     -- 신고일자 (Header 4번) = 오픈일
 
     V_DECL_NO     VARCHAR2(27);
     V_PREV_BILL   VARCHAR2(60);
