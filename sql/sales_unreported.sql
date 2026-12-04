@@ -33,8 +33,9 @@
    0) 대상 교환권 TT_SALE_BILL
       - 날짜는 리터럴 (CTAS 에 바인드변수 X)  기준일 20261207 / 신고일 20261208
       - 운송신고 : BO0110M(보세운송) × BO0110D(빌) × IFWM11M(EDI)  EDI_DOC_CLS_CD + CSTM_RPT_CLS_CD
-      - 현장인도 : BO0101L.CUST_DELV_CLS_CD (BO, BO031) ※ 현장인도 코드값 확인 후 수정
-        SELECT * FROM MA0151D WHERE COMP_CD = '01' AND WRK_MDUL_CD = 'BO' AND COMM_CTG_CD = 'BO031';
+      - 현장인도 : BO031(고객인도구분 0 인도예정 / 1 고객인도 / 2 미인도)에는 없음 → 원천 확인 중
+        SELECT * FROM MA0151D WHERE COMP_CD = '01' AND COMM_CTG_DTL_NM LIKE '%현장%';
+        SELECT TABLE_NAME, COLUMN_NAME, COMMENTS FROM ALL_COL_COMMENTS WHERE OWNER = 'US_OWNER' AND COMMENTS LIKE '%현장%';
    ========================================================================== */
 -- DROP TABLE TT_SALE_BILL PURGE;
 CREATE TABLE TT_SALE_BILL AS
@@ -103,7 +104,7 @@ SELECT /*+ FULL(A) PARALLEL(A 4) */
 -- AND A.GOOS_LOC_CLS_CD  IN ('01', '02', '11', '12')                    -- (뺌) 상품위치 조건 없음
 -- AND NVL(BL.DELV_EDI_RPT_YN, 'N') = 'N'                                -- (뺌) 운송신고 조건으로 대체
    AND NVL(BL.PUR_CNCL_YN, 'N') = 'N'                                    -- 구매취소 아닌 것
-   AND NVL(BL.CUST_DELV_CLS_CD, '*') <> 'X'                              -- ★ 현장인도 제외 ※ 'X' → BO031 현장인도 코드로 수정
+-- AND <현장인도 조건>                                                  -- ★ 현장인도 제외 ※ BO031 에 없음 → 원천 컬럼·코드 확인 후 넣기
    -- 판매취소 아닌 것
    AND NOT EXISTS (SELECT 1
                      FROM SA0100M E
